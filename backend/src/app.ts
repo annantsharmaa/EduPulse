@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import {apiThrottle} from './middleware/throttle';
 import { createServer } from 'http';
 import { config } from './config';
 import { errorHandler } from './middleware/error-handler';
@@ -20,13 +20,7 @@ app.use(cors({ origin: config.frontendUrl, credentials: true }));
 app.use(express.json({ limit: '128kb' }));
 app.use(express.urlencoded({ extended: false, limit: '128kb' }));
 
-const limiter = rateLimit({
-  windowMs: config.rateLimit.windowMs,
-  max: config.rateLimit.maxRequests,
-  standardHeaders: true, legacyHeaders: false,
-  message: {success:false,message:'Too many requests'},
-});
-app.use('/api', limiter);
+app.use('/api', apiThrottle);
 app.use('/api',(_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
 
 app.use('/api/v1', routes);

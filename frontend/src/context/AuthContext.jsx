@@ -1,6 +1,6 @@
 import React,{createContext,useContext,useEffect,useState,useRef,useCallback} from 'react';
 import {useNavigate} from 'react-router-dom';
-import {refreshSession,signIn,signOut,onSessionLost,changePassword,signOutAll} from '../services/api';
+import {refreshSession,signIn,verifySignIn,signOut,onSessionLost,changePassword,signOutAll} from '../services/api';
 const AuthContext=createContext(null);
 export const useAuth=()=>useContext(AuthContext);
 export function AuthProvider({children}){
@@ -17,9 +17,10 @@ export function AuthProvider({children}){
     const unsub=onSessionLost(()=>{generation.current++;setLoading(false);setConnectionError(false);setUser(null);navigateRef.current('/',{replace:true});});
     restore();return()=>{generation.current++;unsub();};
   },[restore]);
-  const login=async(email,password)=>{generation.current++;const profile=await signIn(email,password);setUser(profile);setConnectionError(false);return profile;};
+  const login=async(email,password)=>{generation.current++;const profile=await signIn(email,password);if(!profile.requiresMfa)setUser(profile);setConnectionError(false);return profile;};
+  const verifyMfa=async(challenge,code)=>{generation.current++;const profile=await verifySignIn(challenge,code);setUser(profile);setConnectionError(false);return profile;};
   const logout=async()=>{await signOut();setUser(null);navigate('/',{replace:true});};
   const logoutAll=async()=>{await signOutAll();setUser(null);navigate('/',{replace:true});};
   const updatePassword=async(current,replacement)=>{await changePassword(current,replacement);setUser(null);navigate('/',{replace:true});};
-  return <AuthContext.Provider value={{user,loading,connectionError,restore,login,logout,logoutAll,updatePassword}}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{user,loading,connectionError,restore,login,verifyMfa,logout,logoutAll,updatePassword}}>{children}</AuthContext.Provider>;
 }

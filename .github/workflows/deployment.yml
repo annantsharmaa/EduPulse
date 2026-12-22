@@ -27,8 +27,9 @@ jobs:
         run: |
           sh deploy/setup-env.sh localhost 127.0.0.1
           while IFS='=' read -r key value; do
-            case "$key" in *PASSWORD|JWT_*_SECRET) printf '::add-mask::%s\n' "$value";; esac
+            case "$key" in *PASSWORD|JWT_*_SECRET|MFA_ENCRYPTION_KEY) printf '::add-mask::%s\n' "$value";; esac
           done < deploy/.env
+          python3 deploy/preflight.py
           docker compose --env-file deploy/.env -f deploy/compose.production.yml config --quiet
       - name: Build production images, initialize database, and start stack
         run: docker compose --env-file deploy/.env -f deploy/compose.production.yml up -d --build
@@ -48,7 +49,10 @@ jobs:
           # Verify no demo seed and the production app's least-privilege DB login.
           test "$(compose exec -T postgres psql -U edupulse_owner -d edupulse -Atqc 'SELECT count(*) FROM users')" = 0
           compose exec -T postgres psql -U edupulse_owner -d edupulse -Atqc "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT has_schema_privilege(rolname,'public','CREATE') AND has_table_privilege(rolname,'public.users','SELECT') AND NOT has_table_privilege(rolname,'public._prisma_migrations','SELECT') FROM pg_roles WHERE rolname='edupulse_app'" | grep -qx t
+          compose exec -T postgres psql -U edupulse_owner -d edupulse -Atqc "SELECT has_table_privilege('edupulse_app','public.audit_logs','SELECT') AND has_table_privilege('edupulse_app','public.audit_logs','INSERT') AND NOT has_table_privilege('edupulse_app','public.audit_logs','UPDATE') AND NOT has_table_privilege('edupulse_app','public.audit_logs','DELETE') AND NOT has_table_privilege('edupulse_app','public.audit_logs','TRUNCATE') AND has_table_privilege('edupulse_app','public.fee_ledger_events','SELECT') AND has_table_privilege('edupulse_app','public.fee_ledger_events','INSERT') AND NOT has_table_privilege('edupulse_app','public.fee_ledger_events','UPDATE') AND NOT has_table_privilege('edupulse_app','public.fee_ledger_events','DELETE') AND NOT has_table_privilege('edupulse_app','public.fee_ledger_events','TRUNCATE') AND NOT has_column_privilege('edupulse_app','public.fee_payments','id','UPDATE') AND NOT has_table_privilege('edupulse_app','public.fee_payments','DELETE') AND NOT has_table_privilege('edupulse_app','public.users','DELETE') AND NOT has_column_privilege('edupulse_app','public.users','id','UPDATE') AND has_column_privilege('edupulse_app','public.users','passwordHash','UPDATE')" | grep -qx t
           export SMOKE_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          export SMOKE_RECOVERED_PASSWORD="$(openssl rand -hex 24)"
+          printf '::add-mask::%s\n' "$SMOKE_RECOVERED_PASSWORD"
           printf '::add-mask::%s\n' "$SMOKE_ADMIN_PASSWORD"
           printf '%s\n' "$SMOKE_ADMIN_PASSWORD" | compose exec -T api node scripts/bootstrap-admin.cjs admin@edupulse.invalid CI Administrator
           # A second bootstrap invocation must fail without changing the existing account.
@@ -56,6 +60,7 @@ jobs:
             echo 'Duplicate administrator bootstrap unexpectedly succeeded' >&2; exit 1
           fi
           python3 deploy/smoke.py "$ca"
+          test "$(compose exec -T postgres psql -U edupulse_owner -d edupulse -Atqc "SELECT count(*) FROM audit_logs WHERE action='OPERATOR_ADMIN_RECOVERY'")" = 1
       - name: Create and restore-check a temporary dump
         run: |
           sh deploy/backup.sh "$RUNNER_TEMP/edupulse.dump"
@@ -69,4 +74,4 @@ jobs:
         if: always()
         run: |
           docker compose --env-file deploy/.env -f deploy/compose.production.yml down --volumes --remove-orphans || true
-          rm -f deploy/.env "$RUNNER_TEMP/edupulse.dump" "$RUNNER_TEMP/edupulse-caddy-root.crt"
+          rm -f deploy/.env "$RUNNER_TEMP/edupulse.dump" "$RUNNER_TEMP/edupulse.dump.sha256" "$RUNNER_TEMP/edupulse-caddy-root.crt"

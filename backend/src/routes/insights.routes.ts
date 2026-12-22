@@ -10,8 +10,9 @@ router.get('/',authenticate,async(req,res,next)=>{
   const where=personal?{student}:{student,subject};
   const groups=await prisma.attendance.groupBy({by:['subjectId','status'],where,_count:{_all:true}});
   const names=await prisma.subject.findMany({where:{id:{in:[...new Set(groups.map(g=>g.subjectId))]}},select:{id:true,name:true,code:true}});
+  const bySubject=new Map();for(const g of groups){if(!['PRESENT','LATE','ONLINE','ABSENT'].includes(g.status))continue;const list=bySubject.get(g.subjectId)||[];list.push(g);bySubject.set(g.subjectId,list);}
   const data=names.map(s=>{
-   const counts=groups.filter(g=>g.subjectId===s.id&&['PRESENT','LATE','ONLINE','ABSENT'].includes(g.status));
+   const counts=bySubject.get(s.id)||[];
    const records=counts.reduce((n,g)=>n+g._count._all,0),present=counts.filter(g=>g.status!=='ABSENT').reduce((n,g)=>n+g._count._all,0);
    const rate=records?Math.round(present/records*100):null;
    return {...s,records,present,rate,indicator:records<5?'insufficient_data':rate<75?'review_attendance':'on_track'};

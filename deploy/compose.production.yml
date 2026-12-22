@@ -13,10 +13,18 @@ x-api-environment: &api-environment
   JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Generate production secrets}
   JWT_ACCESS_EXPIRY: 15m
   JWT_REFRESH_EXPIRY: 7d
+  MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Run deploy/upgrade-mfa-key.sh for existing deployments}
+  MFA_REQUIRED_ROLES: ${MFA_REQUIRED_ROLES:-ADMIN,HOD}
   RATE_LIMIT_MAX_REQUESTS: "500"
 x-service-security: &service-security
   security_opt:
     - no-new-privileges:true
+  # Prevent unbounded container-log growth from filling the database disk.
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "5"
 
 services:
   postgres:
@@ -75,8 +83,9 @@ services:
       target: migrate
     <<: *service-security
     restart: "no"
+    # The one-shot migration service does not receive runtime signing, MFA, or cache credentials.
     environment:
-      <<: *api-environment
+      NODE_ENV: production
       DATABASE_URL: postgresql://edupulse_owner:${POSTGRES_PASSWORD:?Generate production secrets}@postgres:5432/edupulse?schema=public
     depends_on:
       postgres:
@@ -125,6 +134,12 @@ services:
       api:
         condition: service_healthy
     networks: [edge, private]
+    # Local Caddy admin listener checks process readiness without exposing its configuration.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
 
 networks:
   edge: {}

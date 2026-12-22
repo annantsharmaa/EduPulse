@@ -1,23 +1,22 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
-import {createHash} from 'crypto';
-import {getRedis} from '../config/redis';
+
+import {z} from 'zod';
+
 import { AuthController } from '../controllers/auth.controller';
 import { validate } from '../middleware/validate';
 import { registerSchema, loginSchema, changePasswordSchema } from '../validators/auth.validator';
 import { authenticate,authenticateSession,authorize } from '../middleware/auth.middleware';
 
 const router=Router(),controller=new AuthController();
-const loginLimit=rateLimit({windowMs:15*60*1000,max:20,standardHeaders:true,legacyHeaders:false,message:{success:false,message:'Too many login attempts'}});
-router.post('/register',authenticate,authenticateSession,authorize('ADMIN'),validate(registerSchema),controller.register);
-router.post('/login',loginLimit,validate(loginSchema),async(req,res,next)=>{
-  try{
-    const key='login-attempt:'+createHash('sha256').update(req.ip+':'+req.body.email).digest('hex');
-    const count=await getRedis().eval("local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],900) end; return n",1,key);
-    if(Number(count)>15)return res.status(429).json({success:false,message:'Too many login attempts'});
-    next();
-  }catch(e){next(e);}
-},controller.login);
+router.post('/register',authenticate,authorize('ADMIN'),validate(registerSchema),controller.register);
+router.post('/login',validate(loginSchema),controller.login);
+const factor=z.string().trim().min(6).max(35);
+const reauthPassword=z.string().min(1).refine(p=>Buffer.byteLength(p,'utf8')<=72);
+router.post('/mfa/verify',validate(z.object({body:z.object({challenge:z.string().regex(/^[A-Za-z0-9_-]{43}$/),code:factor}).strict()})),controller.verifyMfa);
+router.post('/mfa/setup',authenticateSession,validate(z.object({body:z.object({password:reauthPassword}).strict()})),controller.setupMfa);
+router.post('/mfa/enable',authenticateSession,validate(z.object({body:z.object({code:z.string().regex(/^\d{6}$/)}).strict()})),controller.enableMfa);
+router.post('/mfa/recovery-codes',authenticateSession,validate(z.object({body:z.object({password:reauthPassword,code:factor}).strict()})),controller.rotateRecovery);
+router.post('/mfa/disable',authenticateSession,validate(z.object({body:z.object({password:reauthPassword,code:factor}).strict()})),controller.disableMfa);
 router.post('/refresh-token',controller.refreshToken);
 router.post('/logout',authenticateSession,controller.logout);
 router.post('/logout-all',authenticateSession,controller.logoutAll);

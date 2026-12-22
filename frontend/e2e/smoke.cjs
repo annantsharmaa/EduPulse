@@ -74,11 +74,11 @@ async function run(){
     const different=await context.request.post(origin+'/api/v1/auth/login',{data:{email:'parent@edupulse.com',password:'Parent@123'}});
     assert.equal(different.status(),200);
     let first=true;
-    await page.route('**/api/v1/dashboard',async route=>{if(first){first=false;await route.fulfill({status:401,contentType:'application/json',body:'{"message":"Expired access"}'});}else await route.continue();});
+    await page.route('**/api/v1/dashboard/summary',async route=>{if(first){first=false;await route.fulfill({status:401,contentType:'application/json',body:'{"message":"Expired access"}'});}else await route.continue();});
     await page.getByRole('button',{name:'Refresh',exact:true}).click();
     await page.getByRole('button',{name:'Sign in',exact:true}).waitFor();
     assert.equal(await page.getByText('Parent workspace',{exact:true}).count(),0);
-    await page.unroute('**/api/v1/dashboard');
+    await page.unroute('**/api/v1/dashboard/summary');
     assert.deepEqual(pageErrors,[]);
     console.log('Browser smoke passed: all five roles, faculty QR, student check-in and refresh, parent scope and logout.');
   }finally{
