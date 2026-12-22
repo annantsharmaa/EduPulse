@@ -16,6 +16,8 @@ const envSchema = z.object({
   SMTP_PORT: z.string().optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
+  TRUST_PROXY: z.enum(['0','1']).default('0'),
+  INSTITUTION_TIMEZONE: z.string().default('Asia/Kolkata'),
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(100),
@@ -25,7 +27,13 @@ const env = envSchema.parse(process.env);
 if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) throw new Error('Use different access and refresh secrets');
 if (env.NODE_ENV === 'production' && [env.JWT_ACCESS_SECRET, env.JWT_REFRESH_SECRET].some(s => /your-|example|change.me/i.test(s))) throw new Error('Replace example JWT secrets before production');
 
+const origin = new URL(env.FRONTEND_URL);
+if (origin.origin !== env.FRONTEND_URL) throw new Error('FRONTEND_URL must be an exact origin without a trailing slash');
+if (env.NODE_ENV === 'production' && origin.protocol !== 'https:') throw new Error('Production requires HTTPS FRONTEND_URL');
+try { new Intl.DateTimeFormat('en-IN',{timeZone:env.INSTITUTION_TIMEZONE}).format(); } catch { throw new Error('Invalid INSTITUTION_TIMEZONE'); }
 export const config = {
+  trustProxy: Number(env.TRUST_PROXY),
+  institutionTimezone: env.INSTITUTION_TIMEZONE,
   port: env.PORT,
   nodeEnv: env.NODE_ENV,
   databaseUrl: env.DATABASE_URL,
