@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import {apiThrottle} from './middleware/throttle';
+import {requestSecurity} from './middleware/request-security';
 import { createServer } from 'http';
 import { config } from './config';
 import { errorHandler } from './middleware/error-handler';
@@ -16,12 +17,10 @@ app.set('trust proxy',config.trustProxy);
 app.disable('x-powered-by');
 
 app.use(helmet());
-app.use(cors({ origin: config.frontendUrl, credentials: true }));
-app.use(express.json({ limit: '128kb' }));
-app.use(express.urlencoded({ extended: false, limit: '128kb' }));
-
-app.use('/api', apiThrottle);
 app.use('/api',(_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
+app.use(cors({ origin: config.frontendUrl, credentials: true }));
+// Apply cheap protocol/origin checks and throttling before reading any body.
+app.use('/api',requestSecurity,apiThrottle,express.json({limit:'128kb',inflate:false}));
 
 app.use('/api/v1', routes);
 
@@ -37,7 +36,7 @@ app.get('/ready', async (_req,res) => {
 app.use((_req,res)=>res.status(404).json({success:false,message:'Route not found'}));
 app.use(errorHandler);
 
-const server = createServer(app);
+const server = createServer({maxHeaderSize:16*1024,headersTimeout:10000,requestTimeout:30000,keepAliveTimeout:5000,connectionsCheckingInterval:1000},app);
 
 const startServer = async () => {
   try {

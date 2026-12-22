@@ -31,7 +31,8 @@ jobs:
       JWT_ACCESS_SECRET: ci-only-access-secret-not-production-12345
       JWT_REFRESH_SECRET: ci-only-refresh-secret-not-production-67890
       MFA_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-      RATE_LIMIT_MAX_REQUESTS: '2000'
+      RATE_LIMIT_MAX_REQUESTS: '5000'
+      RATE_LIMIT_PUBLIC_MAX_REQUESTS: '5000'
       FRONTEND_URL: http://127.0.0.1:3000
       INSTITUTION_TIMEZONE: UTC
     steps:
@@ -51,6 +52,8 @@ jobs:
       - run: npm ci
         working-directory: frontend
       - run: npm run build
+        working-directory: frontend
+      - run: npm run test:preview
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend

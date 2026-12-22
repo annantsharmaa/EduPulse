@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useState} from 'react';
 import {api} from '../../services/api';
 import {Section,Field,RemoteSelect,Action,PagedTable,usePage,Select} from './controls';
 const author=r=>[r.author?.firstName,r.author?.lastName].filter(Boolean).join(' ');
@@ -22,10 +22,14 @@ export function Discussions({role,revision,onUpdate}){
  </div>;
 }
 export function Insights({revision}){
- const [rows,setRows]=useState([]),[error,setError]=useState(''),[loading,setLoading]=useState(true);
- useEffect(()=>{const c=new AbortController();setLoading(true);api.get('/insights',{signal:c.signal}).then(r=>{setRows(r.data.data);setError('');}).catch(e=>{if(!c.signal.aborted)setError(e.response?.data?.message||'Unable to load insights.');}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[revision]);
- return <Section title="Attendance insights" description="Transparent descriptive indicators using recorded attendance. At least five records are required; below 75% merits a human review. Not a predictive AI decision.">{error&&<p role="alert">{error}</p>}{loading&&<p role="status">Loading insights…</p>}
- {!loading&&!rows.length&&<p className="text-sm text-slate-500">No eligible attendance records.</p>}<div className="space-y-4">{rows.map(r=><div key={r.id} className="border border-slate-200 dark:border-slate-700 rounded-xl p-4"><div className="flex justify-between gap-2"><p className="font-semibold">{subject(r)}</p><p>{r.rate===null?'No data':r.rate+'%'}</p></div><progress max={100} value={r.rate||0} className="w-full h-3 mt-2" aria-label={'Attendance percentage for '+r.name}/><p className="text-xs text-slate-500 mt-1">{r.present}/{r.records} eligible records · {r.indicator.replaceAll('_',' ')}</p></div>)}</div></Section>;
+ const state=usePage('/insights',{},revision);
+ return <Section title="Attendance insights" description="Transparent descriptive indicators using recorded attendance. At least five records are required; below 75% merits a human review. Not a predictive AI decision.">
+ <label className="edu-label block mb-4">Search subjects<input className="edu-input mt-2" value={state.search} onChange={e=>state.setSearch(e.target.value)} placeholder="Search by subject name or code"/></label>
+ {state.error&&<p role="alert">{state.error} <button type="button" className="edu-secondary" onClick={state.retry}>Retry</button></p>}{state.loading&&<p role="status">Loading insights…</p>}
+ {!state.loading&&!state.error&&!state.items.length&&<p className="text-sm text-slate-500">No eligible attendance records.</p>}
+ <div className="space-y-4">{state.items.map(r=><div key={r.id} className="border border-slate-200 dark:border-slate-700 rounded-xl p-4"><div className="flex justify-between gap-2"><p className="font-semibold">{subject(r)}</p><p>{r.rate===null?'No data':r.rate+'%'}</p></div><progress max={100} value={r.rate||0} className="w-full h-3 mt-2" aria-label={'Attendance percentage for '+r.name}/><p className="text-xs text-slate-500 mt-1">{r.present}/{r.records} eligible records · {r.indicator.replaceAll('_',' ')}</p></div>)}</div>
+ <div className="flex justify-between mt-4 text-sm"><button type="button" disabled={state.loading||state.page===1} className="edu-secondary" onClick={()=>state.setPage(p=>p-1)}>Previous</button><span>Page {state.page} · {state.total} subjects</span><button type="button" disabled={state.loading||state.page*25>=state.total} className="edu-secondary" onClick={()=>state.setPage(p=>p+1)}>Next</button></div>
+ </Section>;
 }
 export function FeeManagement({revision,onUpdate}){
  const [student,setStudent]=useState(''),[type,setType]=useState('TUITION'),[amount,setAmount]=useState(''),[due,setDue]=useState(''),[fee,setFee]=useState(null),[selectedFee,setSelectedFee]=useState(null),[status,setStatus]=useState(''),[ref,setRef]=useState('');

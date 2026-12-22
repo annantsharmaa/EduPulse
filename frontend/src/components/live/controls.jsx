@@ -10,7 +10,7 @@ export function Action({children,onSubmit,button='Save',disabled=false}){
 }
 export function Table({columns,rows,empty='No records available.'}){
  if(!rows.length)return <p className="text-sm text-slate-500 p-6 text-center">{empty}</p>;
- return <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500 bg-slate-50 dark:bg-slate-800"><tr>{columns.map(([label])=><th key={label} scope="col" className="p-3 whitespace-nowrap">{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{rows.map((row,i)=><tr key={row.id||i}>{columns.map(([label,value])=><td key={label} className="p-3 align-top">{value(row)}</td>)}</tr>)}</tbody></table></div>;
+ return <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable data table"><table className="w-full text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500 bg-slate-50 dark:bg-slate-800"><tr>{columns.map(([label])=><th key={label} scope="col" className="p-3 whitespace-nowrap">{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{rows.map((row,i)=><tr key={row.id||i}>{columns.map(([label,value])=><td key={label} className="p-3 align-top">{value(row)}</td>)}</tr>)}</tbody></table></div>;
 }
 export function usePage(path,params={},revision=0){
  const [search,setSearch]=useState(''),[page,setPage]=useState(1),[retry,setRetry]=useState(0);

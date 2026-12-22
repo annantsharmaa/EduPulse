@@ -16,6 +16,8 @@ x-api-environment: &api-environment
   MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Run deploy/upgrade-mfa-key.sh for existing deployments}
   MFA_REQUIRED_ROLES: ${MFA_REQUIRED_ROLES:-ADMIN,HOD}
   RATE_LIMIT_MAX_REQUESTS: "500"
+  RATE_LIMIT_PUBLIC_MAX_REQUESTS: "${RATE_LIMIT_PUBLIC_MAX_REQUESTS:-5000}"
+  LOGIN_IP_FAILURE_LIMIT: "${LOGIN_IP_FAILURE_LIMIT:-300}"
 x-service-security: &service-security
   security_opt:
     - no-new-privileges:true

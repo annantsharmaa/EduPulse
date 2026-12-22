@@ -94,7 +94,9 @@ model Student {
   parents       Parent[]
   guardianLinks GuardianLink[]
   enrollments   Enrollment[]
+  libraryLoans LibraryLoan[]
   counsellings  Counselling[]
+  admissionApplication AdmissionApplication?
 
   @@index([departmentId, semester])
   @@map("students")
@@ -167,6 +169,8 @@ model Department {
   faculty     Faculty[]
   subjects    Subject[]
   courses     Course[]
+  campusEvents CampusEvent[]
+  admissions AdmissionApplication[]
 
   @@map("departments")
 }
@@ -319,6 +323,8 @@ model Attendance {
 
   @@unique([studentId, subjectId, date, period])
   @@index([subjectId, date])
+  @@index([date, id])
+  @@index([studentId, date, id])
   @@map("attendance")
 }
 
@@ -495,6 +501,10 @@ model Complaint {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@index([userId,createdAt])
+  @@index([status,createdAt])
+  @@index([studentId,status])
+  @@index([facultyId,status])
   @@map("complaints")
 }
 
@@ -559,10 +569,32 @@ model Token {
   @@map("tokens")
 }
 
+model HostelRoom {
+  id String @id @default(cuid())
+  hostelName String
+  roomNumber String
+  capacity Int
+  allocations HostelAllocation[]
+  @@unique([hostelName,roomNumber])
+  @@map("hostel_rooms")
+}
+model CampusTransportRoute {
+  id String @id @default(cuid())
+  route String
+  busNumber String
+  driverName String
+  driverPhone String
+  capacity Int
+  allocations TransportAllocation[]
+  @@unique([route,busNumber])
+  @@map("campus_transport_routes")
+}
 model HostelAllocation {
   id          String   @id @default(cuid())
   studentId   String   @unique
   student     Student  @relation(fields: [studentId], references: [id])
+  hostelRoomId String?
+  hostelRoom HostelRoom? @relation(fields:[hostelRoomId],references:[id],onDelete:Restrict)
   hostelName  String
   roomNumber  String
   checkIn     DateTime
@@ -571,6 +603,7 @@ model HostelAllocation {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@index([hostelRoomId,checkOut])
   @@map("hostel_allocations")
 }
 
@@ -578,6 +611,9 @@ model TransportAllocation {
   id          String   @id @default(cuid())
   studentId   String   @unique
   student     Student  @relation(fields: [studentId], references: [id])
+  campusRouteId String?
+  campusRoute CampusTransportRoute? @relation(fields:[campusRouteId],references:[id],onDelete:Restrict)
+  releasedAt DateTime?
   route       String
   pickupPoint String
   busNumber   String
@@ -586,6 +622,7 @@ model TransportAllocation {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@index([campusRouteId,releasedAt])
   @@map("transport_allocations")
 }
 
@@ -686,6 +723,8 @@ enum LeaveStatus {
 }
 
 enum ComplaintCategory {
+  IT
+  LIBRARY
   ACADEMIC
   ADMINISTRATIVE
   HOSTEL
@@ -701,6 +740,7 @@ enum Priority {
 }
 
 enum ComplaintStatus {
+  CANCELLED
   PENDING
   IN_PROGRESS
   RESOLVED
@@ -716,4 +756,92 @@ enum CounsellingStatus {
 enum TokenType {
   VERIFY_EMAIL
   RESET_PASSWORD
+}
+
+model CampusEvent {
+  id String @id @default(cuid())
+  title String
+  description String
+  kind String
+  startsAt DateTime
+  endsAt DateTime
+  departmentId String?
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  createdBy String
+  archived Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@index([archived, startsAt, id])
+  @@index([departmentId, archived, startsAt])
+  @@map("campus_events")
+}
+
+model LibraryBook {
+  id String @id @default(cuid())
+  title String
+  author String
+  isbn String? @unique
+  category String?
+  createdAt DateTime @default(now())
+  copies LibraryCopy[]
+  @@index([title,id])
+  @@map("library_books")
+}
+model LibraryCopy {
+  id String @id @default(cuid())
+  bookId String
+  book LibraryBook @relation(fields:[bookId],references:[id],onDelete:Restrict)
+  code String @unique
+  active Boolean @default(true)
+  loans LibraryLoan[]
+  createdAt DateTime @default(now())
+  @@index([bookId,active])
+  @@map("library_copies")
+}
+model LibraryLoan {
+  id String @id @default(cuid())
+  copyId String
+  copy LibraryCopy @relation(fields:[copyId],references:[id],onDelete:Restrict)
+  studentId String
+  student Student @relation(fields:[studentId],references:[id],onDelete:Restrict)
+  issuedBy String
+  dueDate DateTime
+  checkedOutAt DateTime @default(now())
+  returnedAt DateTime?
+  returnedBy String?
+  @@index([studentId,returnedAt,dueDate])
+  @@index([copyId,returnedAt])
+  @@index([returnedAt,dueDate])
+  @@map("library_loans")
+}
+
+enum AdmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model AdmissionApplication {
+  id            String          @id @default(cuid())
+  email         String          @unique
+  rollNumber    String          @unique
+  firstName     String
+  lastName      String
+  departmentId  String
+  department    Department      @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  semester      Int
+  admissionYear Int
+  dob           DateTime
+  batch         String?
+  status        AdmissionStatus @default(PENDING)
+  createdBy     String
+  reviewedBy    String?
+  reviewedAt    DateTime?
+  rejectionReason String?
+  studentId     String?         @unique
+  student       Student?        @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([status, createdAt, id])
+  @@map("admission_applications")
 }

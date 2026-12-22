@@ -24,6 +24,8 @@ const envSchema = z.object({
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(100),
+  RATE_LIMIT_PUBLIC_MAX_REQUESTS: z.coerce.number().int().min(100).max(100000).default(1000),
+  LOGIN_IP_FAILURE_LIMIT: z.coerce.number().int().min(30).max(5000).default(100),
 });
 
 const env = envSchema.parse(process.env);
@@ -64,5 +66,7 @@ export const config = {
   rateLimit: {
     windowMs: env.RATE_LIMIT_WINDOW_MS,
     maxRequests: env.RATE_LIMIT_MAX_REQUESTS,
+    publicMaxRequests: env.RATE_LIMIT_PUBLIC_MAX_REQUESTS,
+    loginIpFailureLimit: env.LOGIN_IP_FAILURE_LIMIT,
   },
 };

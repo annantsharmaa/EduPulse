@@ -22,6 +22,7 @@ function IndexRoute(){
 }
 export default function App(){
   return <ThemeProvider><AuthProvider><div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    {import.meta.env.VITE_PREVIEW_MODE==='true'&&<div className="erp-demo-banner" role="note">INTERACTIVE PREVIEW · Temporary fictional data in your browser · No live college system, real users or real credentials</div>}
     <Routes><Route path="/" element={<IndexRoute/>}/><Route path="/dashboard" element={<ProtectedRoute><Suspense fallback={<SessionState/>}><Dashboard/></Suspense></ProtectedRoute>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes>
   </div></AuthProvider></ThemeProvider>;
 }

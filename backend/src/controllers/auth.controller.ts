@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { AuthService, clearSession, refreshSeconds } from '../services/auth.service';
 import { config } from '../config';
 import { AppError } from '../utils/error';
-import {checkLoginFailures,recordLoginFailure,clearLoginFailures} from '../middleware/throttle';
+import {reserveLoginAttempt,releaseLoginAttempt} from '../middleware/throttle';
 import {startMfaSetup,finishMfaSetup,rotateRecoveryCodes,disableMfa} from '../services/mfa.service';
 const authService=new AuthService();
 const cookieOptions={httpOnly:true,secure:config.nodeEnv==='production',sameSite:'strict' as const,path:'/api/v1/auth'};
@@ -21,9 +21,9 @@ export class AuthController {
     try{
       browserOrigin(req);
       const {email,password}=req.body;
-      if(!await checkLoginFailures(email,req.ip))return res.status(429).json({success:false,message:'Too many unsuccessful sign-in attempts; retry later'});
-      let result;try{result=await authService.login(email,password);}catch(e){if(e instanceof AppError&&e.statusCode===401)await recordLoginFailure(email,req.ip);throw e;}
-      await clearLoginFailures(email,req.ip);
+      if(!await reserveLoginAttempt(email,req.ip)){res.setHeader('Retry-After','900');return res.status(429).json({success:false,message:'Too many unsuccessful sign-in attempts; retry later'});}
+      let result;try{result=await authService.login(email,password);}catch(e){if(!(e instanceof AppError&&e.statusCode===401))await releaseLoginAttempt(email,req.ip);throw e;}
+      await releaseLoginAttempt(email,req.ip);
       if('requiresMfa' in result)return res.clearCookie('edu_refresh',cookieOptions).status(202).json({success:true,data:result});
       const {refreshToken,...data}=result;
       res.cookie('edu_refresh',refreshToken,{...cookieOptions,maxAge:refreshSeconds*1000});
