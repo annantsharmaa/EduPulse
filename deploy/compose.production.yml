@@ -54,6 +54,10 @@ services:
           *[!a-zA-Z0-9_-]*|"") echo 'Redis password must be URL-safe' >&2; exit 1;;
         esac
         printf 'requirepass %s\nappendonly yes\nappendfsync everysec\nmaxmemory-policy noeviction\n' "$$REDIS_PASSWORD" > /tmp/edupulse-redis.conf
+        # Official Redis entrypoint sets umask 0077, then drops root to redis.
+        # Transfer ownership without making the password file world-readable.
+        chown redis:redis /tmp/edupulse-redis.conf
+        chmod 600 /tmp/edupulse-redis.conf
         exec docker-entrypoint.sh redis-server /tmp/edupulse-redis.conf
     volumes:
       - redis-data:/data

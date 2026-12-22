@@ -26,6 +26,9 @@ jobs:
       - name: Generate ephemeral localhost-only configuration
         run: |
           sh deploy/setup-env.sh localhost 127.0.0.1
+          while IFS='=' read -r key value; do
+            case "$key" in *PASSWORD|JWT_*_SECRET) printf '::add-mask::%s\n' "$value";; esac
+          done < deploy/.env
           docker compose --env-file deploy/.env -f deploy/compose.production.yml config --quiet
       - name: Build production images, initialize database, and start stack
         run: docker compose --env-file deploy/.env -f deploy/compose.production.yml up -d --build
@@ -57,9 +60,11 @@ jobs:
         run: |
           sh deploy/backup.sh "$RUNNER_TEMP/edupulse.dump"
           sh deploy/verify-backup.sh "$RUNNER_TEMP/edupulse.dump"
-      - name: Show stack status on failure (no environment dump)
+      - name: Show masked stack diagnostics on failure (no environment dump)
         if: failure()
-        run: docker compose --env-file deploy/.env -f deploy/compose.production.yml ps --all
+        run: |
+          docker compose --env-file deploy/.env -f deploy/compose.production.yml ps --all
+          docker compose --env-file deploy/.env -f deploy/compose.production.yml logs --no-color --tail 80 redis postgres migrate api proxy || true
       - name: Remove disposable CI stack and volumes
         if: always()
         run: |
