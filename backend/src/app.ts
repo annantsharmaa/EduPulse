@@ -6,21 +6,24 @@ import { createServer } from 'http';
 import { config } from './config';
 import { errorHandler } from './middleware/error-handler';
 import { logger } from './utils/logger';
-import { connectDB } from './config/database';
-import { connectRedis } from './config/redis';
+import { connectDB, prisma } from './config/database';
+import { connectRedis, getRedis } from './config/redis';
 import routes from './routes';
 
 const app = express();
+app.set('query parser', 'simple');
+app.disable('x-powered-by');
 
 app.use(helmet());
 app.use(cors({ origin: config.frontendUrl, credentials: true }));
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '128kb' }));
+app.use(express.urlencoded({ extended: false, limit: '128kb' }));
 
 const limiter = rateLimit({
   windowMs: config.rateLimit.windowMs,
   max: config.rateLimit.maxRequests,
-  message: 'Too many requests',
+  standardHeaders: true, legacyHeaders: false,
+  message: {success:false,message:'Too many requests'},
 });
 app.use('/api', limiter);
 
@@ -30,6 +33,12 @@ app.get('/health', (_req, res) => {
   res.status(200).json({ status: 'OK', timestamp: new Date().toISOString(), uptime: process.uptime() });
 });
 
+app.get('/ready', async (_req,res) => {
+  try { await Promise.all([prisma.$queryRaw`SELECT 1`,getRedis().ping()]); res.json({status:'ready'}); }
+  catch { res.status(503).json({status:'unavailable'}); }
+});
+
+app.use((_req,res)=>res.status(404).json({success:false,message:'Route not found'}));
 app.use(errorHandler);
 
 const server = createServer(app);
@@ -50,11 +59,11 @@ const startServer = async () => {
   }
 };
 
-startServer();
-
-process.on('SIGTERM', () => {
-  logger.info('SIGTERM received, closing server');
-  server.close(() => process.exit(0));
-});
+if (require.main === module) {
+  startServer();
+  const shutdown=()=>server.close(async()=>{await Promise.allSettled([prisma.$disconnect(),getRedis().quit()]);process.exit(0);});
+  process.on('SIGTERM',shutdown);
+  process.on('SIGINT',shutdown);
+}
 
 export { app, server };

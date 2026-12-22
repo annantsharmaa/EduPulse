@@ -1,0 +1,9 @@
+CREATE INDEX "students_departmentId_semester_idx" ON "students"("departmentId","semester");
+CREATE INDEX "faculty_departmentId_idx" ON "faculty"("departmentId");
+CREATE INDEX "subjects_facultyId_idx" ON "subjects"("facultyId");
+CREATE INDEX "marks_studentId_subjectId_idx" ON "marks"("studentId","subjectId");
+CREATE INDEX "attendance_subjectId_date_idx" ON "attendance"("subjectId","date");
+CREATE INDEX "notifications_userId_createdAt_idx" ON "notifications"("userId","createdAt");
+CREATE INDEX "leaves_studentId_status_idx" ON "leaves"("studentId","status");
+CREATE INDEX "assignments_subjectId_deadline_idx" ON "assignments"("subjectId","deadline");
+CREATE INDEX "fee_payments_studentId_dueDate_idx" ON "fee_payments"("studentId","dueDate");
