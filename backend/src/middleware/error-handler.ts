@@ -15,7 +15,10 @@ export const errorHandler = (
     });
   }
 
-  logger.error('Unhandled error', err);
+  if (err instanceof SyntaxError && (err as any).status === 400) return res.status(400).json({success:false,message:'Malformed JSON'});
+  if ((err as any).type === 'entity.too.large') return res.status(413).json({success:false,message:'Request too large'});
+  if ((err as any).code === 'P2002') return res.status(409).json({success:false,message:'Record already exists'});
+  logger.error('Unhandled request error', {name:err.name});
   res.status(500).json({
     success: false,
     message: 'Internal server error',

@@ -4,27 +4,29 @@ import { z } from 'zod';
 dotenv.config();
 
 const envSchema = z.object({
-  PORT: z.string().default('5000'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
-  JWT_ACCESS_EXPIRY: z.string().default('15m'),
-  JWT_REFRESH_EXPIRY: z.string().default('7d'),
+  JWT_ACCESS_EXPIRY: z.string().regex(/^[1-9]\d*[smhd]$/).default('15m'),
+  JWT_REFRESH_EXPIRY: z.string().regex(/^[1-9]\d*[smhd]$/).default('7d'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.string().optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  FRONTEND_URL: z.string().default('http://localhost:3000'),
-  RATE_LIMIT_WINDOW_MS: z.string().default('900000'),
-  RATE_LIMIT_MAX_REQUESTS: z.string().default('100'),
+  FRONTEND_URL: z.string().url().default('http://localhost:3000'),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(100),
 });
 
 const env = envSchema.parse(process.env);
+if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) throw new Error('Use different access and refresh secrets');
+if (env.NODE_ENV === 'production' && [env.JWT_ACCESS_SECRET, env.JWT_REFRESH_SECRET].some(s => /your-|example|change.me/i.test(s))) throw new Error('Replace example JWT secrets before production');
 
 export const config = {
-  port: parseInt(env.PORT, 10),
+  port: env.PORT,
   nodeEnv: env.NODE_ENV,
   databaseUrl: env.DATABASE_URL,
   redisUrl: env.REDIS_URL,
@@ -42,7 +44,7 @@ export const config = {
   },
   frontendUrl: env.FRONTEND_URL,
   rateLimit: {
-    windowMs: parseInt(env.RATE_LIMIT_WINDOW_MS, 10),
-    maxRequests: parseInt(env.RATE_LIMIT_MAX_REQUESTS, 10),
+    windowMs: env.RATE_LIMIT_WINDOW_MS,
+    maxRequests: env.RATE_LIMIT_MAX_REQUESTS,
   },
 };

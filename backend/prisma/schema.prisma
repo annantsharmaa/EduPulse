@@ -75,6 +75,7 @@ model Student {
   parents       Parent[]
   counsellings  Counselling[]
 
+  @@index([departmentId, semester])
   @@map("students")
 }
 
@@ -100,6 +101,7 @@ model Faculty {
   counsellings  Counselling[]
   timetables    Timetable[]
 
+  @@index([departmentId])
   @@map("faculty")
 }
 
@@ -188,6 +190,7 @@ model Subject {
   timetable     Timetable[]
   assignments   Assignment[]
 
+  @@index([facultyId])
   @@map("subjects")
 }
 
@@ -229,6 +232,7 @@ model Attendance {
   updatedAt   DateTime @updatedAt
 
   @@unique([studentId, subjectId, date])
+  @@index([subjectId, date])
   @@map("attendance")
 }
 
@@ -247,6 +251,7 @@ model Mark {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@index([studentId, subjectId])
   @@map("marks")
 }
 
@@ -265,6 +270,7 @@ model Assignment {
   
   submissions AssignmentSubmission[]
 
+  @@index([subjectId, deadline])
   @@map("assignments")
 }
 
@@ -284,6 +290,7 @@ model AssignmentSubmission {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@unique([assignmentId, studentId])
   @@map("assignment_submissions")
 }
 
@@ -316,6 +323,7 @@ model Notification {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@index([userId, createdAt])
   @@map("notifications")
 }
 
@@ -336,6 +344,7 @@ model FeePayment {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@index([studentId, dueDate])
   @@map("fee_payments")
 }
 
@@ -359,6 +368,7 @@ model Leave {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@index([studentId, status])
   @@map("leaves")
 }
 
@@ -476,6 +486,7 @@ model TransportAllocation {
 
 enum Role {
   ADMIN
+  HOD
   FACULTY
   STUDENT
   PARENT

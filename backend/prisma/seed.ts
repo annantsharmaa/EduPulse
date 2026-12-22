@@ -4,7 +4,8 @@ import bcrypt from 'bcryptjs';
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('🌱 Seeding database...');
+  if(process.env.NODE_ENV==='production') throw new Error('Demo seed is disabled in production');
+  console.log('🌱 Seeding fictional demo data...');
 
   // Create departments
   const cse = await prisma.department.upsert({
@@ -76,11 +77,11 @@ async function main() {
   const hodPassword = await bcrypt.hash('HOD@123', 12);
   const hodUser = await prisma.user.upsert({
     where: { email: 'hod@edupulse.com' },
-    update: {},
+    update: { role: 'HOD' },
     create: {
       email: 'hod@edupulse.com',
       passwordHash: hodPassword,
-      role: 'FACULTY',
+      role: 'HOD',
       firstName: 'Rajesh',
       lastName: 'Kumar',
       isVerified: true,
@@ -131,8 +132,8 @@ async function main() {
       dob: new Date('2002-03-15'),
       gender: 'FEMALE',
       guardianName: 'Rajesh Sharma',
-      guardianPhone: '+91 9876543210',
-      address: 'Jayanagar, Bengaluru',
+      guardianPhone: null,
+      address: 'Fictional demo address',
       city: 'Bengaluru',
       state: 'Karnataka',
     },
@@ -166,8 +167,8 @@ async function main() {
       dob: new Date('2004-07-20'),
       gender: 'MALE',
       guardianName: 'Rajesh Sharma',
-      guardianPhone: '+91 9876543210',
-      address: 'Jayanagar, Bengaluru',
+      guardianPhone: null,
+      address: 'Fictional demo address',
       city: 'Bengaluru',
       state: 'Karnataka',
     },
@@ -176,7 +177,7 @@ async function main() {
 
   // Create PARENT
   const parentPassword = await bcrypt.hash('Parent@123', 12);
-  await prisma.user.upsert({
+  const parentUser=await prisma.user.upsert({
     where: { email: 'parent@edupulse.com' },
     update: {},
     create: {
@@ -188,7 +189,20 @@ async function main() {
       isVerified: true,
     },
   });
-  console.log('✅ Parent created');
+  const student=await prisma.student.findUniqueOrThrow({where:{userId:studentUser.id}});
+  await prisma.parent.upsert({where:{userId:parentUser.id},update:{studentId:student.id},create:{userId:parentUser.id,studentId:student.id,relation:'Guardian'}});
+  const faculty=await prisma.faculty.findUniqueOrThrow({where:{userId:facultyUser.id}});
+  const course=await prisma.course.upsert({where:{code:'DEMO-BTECH'},update:{},create:{code:'DEMO-BTECH',name:'Demo B.Tech',departmentId:cse.id,duration:4,totalCredits:160}});
+  let semester=await prisma.semester.findFirst({where:{courseId:course.id,semesterNo:5}});
+  if(!semester) semester=await prisma.semester.create({data:{courseId:course.id,semesterNo:5,startDate:new Date('2026-01-01'),endDate:new Date('2027-01-31')}});
+  const subject=await prisma.subject.upsert({where:{code:'DEMO-CSE301'},update:{facultyId:faculty.id},create:{code:'DEMO-CSE301',name:'Data Structures',credits:4,departmentId:cse.id,semesterId:semester.id,facultyId:faculty.id}});
+  const day=new Date('2026-12-01');
+  await prisma.attendance.upsert({where:{studentId_subjectId_date:{studentId:student.id,subjectId:subject.id,date:day}},update:{},create:{studentId:student.id,subjectId:subject.id,date:day,status:'PRESENT'}});
+  if(!await prisma.mark.findFirst({where:{studentId:student.id,subjectId:subject.id,examType:'MIDTERM'}})) await prisma.mark.create({data:{studentId:student.id,subjectId:subject.id,examType:'MIDTERM',marks:32,totalMarks:40,percentage:80}});
+  if(!await prisma.timetable.findFirst({where:{subjectId:subject.id}})) await prisma.timetable.create({data:{subjectId:subject.id,facultyId:faculty.id,semester:5,dayOfWeek:'MONDAY',startTime:'10:00',endTime:'11:00',room:'DEMO-101'}});
+  if(!await prisma.assignment.findFirst({where:{subjectId:subject.id,title:'Demo: binary trees'}})) await prisma.assignment.create({data:{subjectId:subject.id,title:'Demo: binary trees',description:'Explain traversal using a small example.',deadline:new Date('2027-01-31'),maxMarks:20}});
+  if(!await prisma.feePayment.findFirst({where:{studentId:student.id,type:'TUITION'}})) await prisma.feePayment.create({data:{studentId:student.id,type:'TUITION',amount:10000,dueDate:new Date('2027-01-15'),status:'PENDING'}});
+  console.log('✅ Parent linked and fictional academic records seeded');
 
   console.log('🎉 Database seeded successfully!');
   console.log('');

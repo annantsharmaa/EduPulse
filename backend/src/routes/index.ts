@@ -1,10 +1,15 @@
 import { Router } from 'express';
 import authRoutes from './auth.routes';
 import studentRoutes from './student.routes';
-
+import dashboardRoutes from './dashboard.routes';
+import attendanceRoutes from './attendance.routes';
+import leavesRoutes from './leaves.routes';
+import academicsRoutes from './academics.routes';
 const router = Router();
-
-router.use('/auth', authRoutes);
-router.use('/students', studentRoutes);
-
+router.use('/auth',authRoutes);
+router.use('/students',studentRoutes);
+router.use('/dashboard',dashboardRoutes);
+router.use('/attendance',attendanceRoutes);
+router.use('/leaves',leavesRoutes);
+router.use('/academics',academicsRoutes);
 export default router;

@@ -1,30 +1,21 @@
 import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
-import { config } from '../config';
+import { prisma } from '../config/database';
+import { publicUser, sessionMatches, verifyToken } from '../services/auth.service';
 import { AppError } from '../utils/error';
 
-export const authenticate = (req: Request, res: Response, next: NextFunction) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return next(new AppError('Access denied. No token provided.', 401));
-  }
-
-  const token = authHeader.split(' ')[1];
+export const authenticate = async (req:Request,_res:Response,next:NextFunction) => {
   try {
-    const decoded = jwt.verify(token, config.jwt.accessSecret);
-    (req as any).user = decoded;
+    const header=req.headers.authorization;
+    if(!header?.startsWith('Bearer ')) throw new AppError('Missing access token',401);
+    const {sub,sid}=verifyToken(header.slice(7),'access');
+    if(!await sessionMatches(sid,sub)) throw new AppError('Session expired or revoked',401);
+    const user=await prisma.user.findUnique({where:{id:sub},select:publicUser});
+    if(!user?.isActive) throw new AppError('Invalid session',401);
+    (req as any).user={...user,sub,sid};
     next();
-  } catch (err) {
-    next(new AppError('Invalid or expired token.', 401));
-  }
+  } catch(e){next(e);}
 };
-
-export const authorize = (...roles: string[]) => {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const user = (req as any).user;
-    if (!user || !roles.includes(user.role)) {
-      return next(new AppError('Forbidden. Insufficient permissions.', 403));
-    }
-    next();
-  };
+export const authorize=(...roles:string[])=>(req:Request,_res:Response,next:NextFunction)=>{
+  if(!roles.includes((req as any).user?.role)) return next(new AppError('Forbidden',403));
+  next();
 };
