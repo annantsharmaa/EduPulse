@@ -8,6 +8,7 @@ import { validate } from '../middleware/validate';
 import { AppError } from '../utils/error';
 import { config } from '../config';
 import {audit} from '../services/audit.service';
+import {sessionMatches} from '../services/auth.service';
 import { Prisma } from '@prisma/client';
 const calendarDate=()=>new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:config.institutionTimezone}).format(new Date());
 const router=Router(),isoDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(d=>!isNaN(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d&&d<=calendarDate(),'Invalid or future date');
@@ -61,7 +62,7 @@ router.post('/code',authenticate,authorize('FACULTY'),validate(z.object({body:z.
     const actor=(req as any).user,date=calendarDate(),subject=await assigned(prisma,actor.id,req.body.subjectId,date);
     const code=randomBytes(24).toString('base64url'),expiresAt=new Date(Date.now()+120000).toISOString();
     const issuer=await prisma.user.findUniqueOrThrow({where:{id:actor.id},select:{sessionVersion:true}});
-    await getRedis().set('attendance:'+code,JSON.stringify({subjectId:subject.id,date,period:req.body.period,facultyUserId:actor.id,issuerVersion:issuer.sessionVersion}),'EX',120);
+    await getRedis().set('attendance:'+code,JSON.stringify({subjectId:subject.id,date,period:req.body.period,facultyUserId:actor.id,issuerVersion:issuer.sessionVersion,issuerSid:actor.sid}),'EX',120);
     res.status(201).json({success:true,data:{code,expiresIn:120,expiresAt,date,period:req.body.period,subjectId:subject.id}});
   }catch(e){next(e);}
 });
@@ -73,7 +74,7 @@ router.post('/check-in',authenticate,authorize('STUDENT'),validate(z.object({bod
     const result=await prisma.$transaction(async tx=>{
       const subject=await assigned(tx,session.facultyUserId,session.subjectId,session.date);
       const faculty=await tx.user.findUnique({where:{id:session.facultyUserId},select:{sessionVersion:true}});
-      if(faculty?.sessionVersion!==session.issuerVersion)throw new AppError('Attendance code revoked',403);
+      if(!faculty||faculty.sessionVersion!==session.issuerVersion||typeof session.issuerSid!=='string'||!await sessionMatches(session.issuerSid,session.facultyUserId,faculty.sessionVersion))throw new AppError('Attendance code revoked',403);
       const student=await tx.student.findFirst({where:{userId:actor.id,user:{isActive:true,role:'STUDENT'},departmentId:subject.departmentId,enrollments:{some:{subjectId:subject.id,isActive:true}}},select:{id:true}});
       if(!student)throw new AppError('Not enrolled in this subject',403);
       const date=new Date(session.date),slot=Number(session.period??1);

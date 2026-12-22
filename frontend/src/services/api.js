@@ -1,6 +1,8 @@
 import axios from 'axios';
 
-const options={baseURL:'/api/v1',withCredentials:true,timeout:15000};
+// Compile-time gated: production emits no adapter chunk and continues to use the server.
+const options={baseURL:'/api/v1',withCredentials:true,timeout:15000,
+ ...(import.meta.env.VITE_PREVIEW_MODE==='true'?{adapter:async config=>(await import('./preview')).previewAdapter(config)}:{})};
 const authClient=axios.create(options);
 export const api=axios.create(options);
 let token=null,refreshing=null,epoch=0,identity=null;

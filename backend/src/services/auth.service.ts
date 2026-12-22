@@ -1,6 +1,7 @@
 import { prisma } from '../config/database';
 import { getRedis } from '../config/redis';
 import bcrypt from 'bcryptjs';
+import { hashPassword, comparePassword } from './password-work.service';
 import jwt from 'jsonwebtoken';
 import { createHash, randomUUID } from 'crypto';
 import { config } from '../config';
@@ -45,7 +46,7 @@ export class AuthService {
     if(data.role!=='STUDENT') throw new AppError('Only student provisioning is supported',400);
     const department=await prisma.department.findUnique({where:{id:data.departmentId},select:{id:true}});
     if(!department) throw new AppError('Unknown department',400);
-    const passwordHash=await bcrypt.hash(data.password,12);
+    const passwordHash=await hashPassword(data.password);
     return prisma.$transaction(async tx=>{const created=await tx.user.create({data:{
       email:data.email,passwordHash,
       firstName:data.firstName,lastName:data.lastName,role:'STUDENT',isVerified:false,mustChangePassword:true,
@@ -55,7 +56,7 @@ export class AuthService {
   }
   async login(email:string,password:string) {
     const user=await prisma.user.findUnique({where:{email},select:{...publicUser,passwordHash:true,sessionVersion:true}});
-    const valid=await bcrypt.compare(password,user?.passwordHash??dummyHash);
+    const valid=await comparePassword(password,user?.passwordHash??dummyHash);
     if(!user||!user.isActive||!valid) throw new AppError('Invalid credentials',401);
     if(user.mfaEnabled)return {requiresMfa:true as const,challenge:await startMfaChallenge({...user,mfaSecretCipher:null})};
     return this.issueSession(user.id,user.sessionVersion);
@@ -93,9 +94,9 @@ export class AuthService {
   }
   async changePassword(userId:string,current:string,replacement:string) {
     const user=await prisma.user.findUnique({where:{id:userId},select:{passwordHash:true,isActive:true}});
-    if(!user?.isActive||!await bcrypt.compare(current,user.passwordHash))throw new AppError('Current password incorrect',400);
-    if(await bcrypt.compare(replacement,user.passwordHash))throw new AppError('Choose a different password',400);
-    const passwordHash=await bcrypt.hash(replacement,12);
+    if(!user?.isActive||!await comparePassword(current,user.passwordHash))throw new AppError('Current password incorrect',400);
+    if(await comparePassword(replacement,user.passwordHash))throw new AppError('Choose a different password',400);
+    const passwordHash=await hashPassword(replacement);
     await prisma.$transaction(async tx=>{
       const changed=await tx.user.updateMany({where:{id:userId,passwordHash:user.passwordHash,isActive:true},data:{passwordHash,mustChangePassword:false,sessionVersion:{increment:1}}});
       if(!changed.count)throw new AppError('Account changed; try again',409);

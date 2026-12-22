@@ -1,6 +1,6 @@
 import {Router} from 'express';
 import {z} from 'zod';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../services/password-work.service';
 import {prisma} from '../config/database';
 import {authenticate,authorize} from '../middleware/auth.middleware';
 import {validate} from '../middleware/validate';
@@ -31,7 +31,7 @@ router.post('/users',body(z.discriminatedUnion('role',[
 ])),async(req,res,next)=>{
   try{
     const actor=(req as any).user,b=req.body;
-    const passwordHash=await bcrypt.hash(b.password,12);
+    const passwordHash=await hashPassword(b.password);
     const result=await prisma.$transaction(async tx=>{
       if(b.role==='PARENT'){
         if(!await tx.student.findUnique({where:{id:b.studentId}}))throw new AppError('Unknown student',404);
@@ -61,7 +61,7 @@ router.patch('/users/:id/status',body(z.object({isActive:z.boolean()}).strict())
 router.post('/users/:id/reset-password',body(z.object({password}).strict()),async(req,res,next)=>{
   try{
     const actor=(req as any).user;
-    const passwordHash=await bcrypt.hash(req.body.password,12);
+    const passwordHash=await hashPassword(req.body.password);
     await prisma.$transaction(async tx=>{
       const result=await tx.user.updateMany({where:{id:req.params.id,role:{not:'ADMIN'}},data:{passwordHash,mustChangePassword:true,sessionVersion:{increment:1}}});
       if(!result.count)throw new AppError('Account not found or administrator reset prohibited',404);
@@ -176,7 +176,7 @@ router.patch('/students/:id/semester',body(z.object({semester:z.number().int().m
    await audit(tx,(req as any).user.id,'student.semester_changed','Student',student.id,{from:student.semester,to:req.body.semester});return updated;
  },{isolationLevel:'Serializable'});res.json({success:true,data});}catch(e){next(e);}
 });
-router.post('/users/:id/reset-mfa',body(z.object({adminPassword:z.string().min(1),code:z.string().trim().max(35).optional()}).strict()),async(req,res,next)=>{
+router.post('/users/:id/reset-mfa',body(z.object({adminPassword:z.string().min(1).refine(p=>Buffer.byteLength(p,'utf8')<=72),code:z.string().trim().max(35).optional()}).strict()),async(req,res,next)=>{
  try{const actor=(req as any).user;await confirmSensitiveAction(actor.id,req.body.adminPassword,req.body.code);
    await prisma.$transaction(async tx=>{
      const changed=await tx.user.updateMany({where:{id:req.params.id,role:{not:'ADMIN'}},data:{mfaEnabled:false,mfaSecretCipher:null,sessionVersion:{increment:1}}});

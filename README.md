@@ -1,15 +1,16 @@
 # EduPulse
 
-**EduPulse 3 · secure, deployable academic workspace** · React / Vite · Express / TypeScript · PostgreSQL / Prisma · Redis · Docker / Caddy
+**EduPulse 4 · institutional ERP and secure campus operations** · React / Vite · Express / TypeScript · PostgreSQL / Prisma · Redis · Docker / Caddy
 
 [![Validation](https://github.com/annantsharmaa/EduPulse/actions/workflows/ci.yml/badge.svg)](https://github.com/annantsharmaa/EduPulse/actions/workflows/ci.yml)
 [![Production container smoke](https://github.com/annantsharmaa/EduPulse/actions/workflows/deployment.yml/badge.svg)](https://github.com/annantsharmaa/EduPulse/actions/workflows/deployment.yml)
 
-EduPulse connects five institutional roles to live database workflows with explicit enrollment, server-side permissions, a responsive UI, audit records and a repeatable HTTPS deployment. This is an independently built portfolio prototype with fictional local demo records, not a system already deployed at a university.
+EduPulse connects five institutional roles to academic and campus operations with explicit enrollment, admissions, library circulation, helpdesk, hostel and transport allocation, institutional announcements, server-side permissions, a responsive UI, audit records and a repeatable HTTPS deployment. This is an independently built portfolio prototype with fictional local demo records, not a system already deployed at a university.
 
 ## Start here
 
 - [Production deployment guide](docs/DEPLOYMENT.md): deploy with Docker Compose and Caddy, generate secrets, bootstrap an administrator, backup and verify restore.
+- [Release 4 ERP readiness and verification](docs/RELEASE-AUDIT-V4.md): module scope, security controls and reproducible load testing.
 - [Release 3 audit and verification matrix](docs/RELEASE-AUDIT-V3.md): newly uncovered issues and verified changes.
 - [Previous release audit](docs/RELEASE-AUDIT.md): baseline issues from EduPulse 2.
 
@@ -17,13 +18,22 @@ EduPulse connects five institutional roles to live database workflows with expli
 
 | Role | Features |
 |---|---|
-| Student | Scoped subjects/timetable, QR/code attendance by period, personal attendance/mark history, assignment submissions and grades, leave requests/cancellation, fees, notifications, course discussions |
-| Faculty | Assigned subject search and roster, atomic bulk and period attendance and time-limited QR, named assessments, assignments, feedback/grading, course discussions and descriptive attendance insights |
-| HOD | Department-scoped academic history/directory, leave review with notification, department discussions and attendance insights |
-| Admin | Account provisioning (student, faculty, HOD, linked parent), account activation/reset and auditing, course/semester/subject/timetable setup, explicit enrollment, semester progression, multi-child guardian links, append-only fee ledger, institution reports |
-| Parent | Academic history for explicitly linked children, timetable, assignment grades, attendance, fee records and leave status, without access to unrelated students |
+| Student | Scoped subjects/timetable, QR/code attendance by period, personal attendance/mark history, assignment submissions and grades, leave requests/cancellation, fees, notifications, course discussions, campus calendar, own support requests, library loans, hostel and transport allocation |
+| Faculty | Assigned subject search and roster, atomic bulk and period attendance and time-limited QR, named assessments, assignments, feedback/grading, course discussions and descriptive attendance insights, campus calendar, own support requests |
+| HOD | Department-scoped academic history/directory, leave review with notification, department discussions and attendance insights, department calendar and scoped academic helpdesk |
+| Admin | Account provisioning (student, faculty, HOD, linked parent), account activation/reset and auditing, course/semester/subject/timetable setup, explicit enrollment, semester progression, multi-child guardian links, append-only fee ledger, institution reports, staged admissions and CSV import, library inventory/loans, helpdesk, campus calendar, capacity-controlled hostel rooms and transport routes |
+| Parent | Academic history for explicitly linked children, timetable, assignment grades, attendance, fee records and leave status, library loans, calendar, hostel and transport records, without access to unrelated students |
 
 QR attendance uses 120-second codes, verifies enrollment/issuer and never overwrites manually entered attendance. Camera scanning is optional where supported; a manual code works in any supported browser. Course discussions contain plain text and can be archived by in-scope staff. Fee administration records independently verified transactions; it does not take payments. Insights use transparent attendance thresholds, not claims of AI prediction.
+
+## Campus ERP modules
+
+- **Admissions:** validated individual applications and strict CSV preview; up to 50 records are staged atomically, then reviewed with separate account creation and a forced temporary password change.
+- **Library:** physical copy accession codes, searchable catalogue, available inventory, due/overdue loans, atomic issue and return with unique active-loan constraint and notifications.
+- **Helpdesk:** student/staff tickets, scoped review and status transitions, in-app notifications, explicit cancellation and audit trail.
+- **Hostel and transport:** capacity controls, room/route inventory, allocation and release; serializable transactions prevent overbooking. Only linked families can view their assignment.
+- **Campus calendar:** department or institution-wide events, notices, deadlines and holidays with access checks and archive. The ERP Workspace groups these with role-specific navigation.
+- **Interactive preview build:** `VITE_PREVIEW_MODE=true VITE_DEMO_MODE=true npm run build` intentionally uses fictional, temporary browser-memory data for exploration. It never calls the production API and is not a security test. Neither flag is enabled in production.
 
 ## Architecture
 
@@ -109,6 +119,11 @@ All endpoints are under `/api/v1`, except `/health` (liveness) and `/ready` (dat
 
 Permissions and inputs are enforced by the backend; the UI never grants authority.
 
+| Admissions | admissions, admissions/import/preview, admissions/import, admissions/:id/review |
+| Library & helpdesk | services/library/books, services/library/loans, services/requests |
+| Campus accommodation/transport | services/hostel/rooms, services/hostel, services/transport/routes, services/transport |
+| Calendar | campus/events, campus/events/:id/archive |
+
 ## Validate and test
 
 Set test environment to a **disposable** PostgreSQL database ending in `_test`, Redis, distinct JWT secrets and a 64-hex MFA encryption key, `NODE_ENV=test` and (browser tests) `FRONTEND_URL=http://127.0.0.1:3000`.
@@ -133,7 +148,7 @@ GitHub Actions executes real database/cache integration tests and browser smoke 
 
 ## Limits and next milestones
 
-Before onboarding real students, obtain institutional approval, confirm actual course enrollments, configure HTTPS domain, backup retention, data access policies and monitoring, and conduct independent security, accessibility and load testing. Neither biometric attendance nor a payment gateway, external email delivery or model-generated AI predictions are enabled. Don't imply EduPulse has real institutional users, real payments, cloud adoption or zero possible vulnerabilities.
+Before onboarding real students, obtain institutional approval, confirm actual course enrollments, configure HTTPS domain, backup retention, data access policies and monitoring, and conduct independent security, accessibility and load testing. Neither biometric attendance nor a payment gateway, HR/payroll, procurement/accounting, external email/SMS delivery or model-generated AI predictions are enabled. The application is designed as a single-institution deployment; do not treat it as a multi-tenant SaaS. A real pilot, accessibility review, independent penetration test and institution-specific data protection and load requirements remain before onboarding real students. Don't imply EduPulse has real institutional users, real payments, cloud adoption or zero possible vulnerabilities.
 
 ## Author
 

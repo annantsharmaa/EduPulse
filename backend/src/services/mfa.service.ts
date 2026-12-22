@@ -1,6 +1,6 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'crypto';
 import * as OTPAuth from 'otpauth';
-import bcrypt from 'bcryptjs';
+import { comparePassword } from './password-work.service';
 import {prisma} from '../config/database';
 import {getRedis} from '../config/redis';
 import {config} from '../config';
@@ -39,7 +39,7 @@ function makeCodes(){
 }
 async function reauth(userId:string,password:string){
  const user=await prisma.user.findUnique({where:{id:userId},select:{id:true,email:true,passwordHash:true,isActive:true,mustChangePassword:true,mfaEnabled:true,mfaSecretCipher:true,sessionVersion:true,role:true}});
- if(!user?.isActive||!await bcrypt.compare(password,user.passwordHash))throw new AppError('Current password incorrect',400);
+ if(!user?.isActive||!await comparePassword(password,user.passwordHash))throw new AppError('Current password incorrect',400);
  if(user.mustChangePassword)throw new AppError('Change your temporary password first',403);
  return user;
 }
@@ -77,7 +77,7 @@ export async function startMfaChallenge(user:MfaUser){
  await getRedis().set(challengeKey(challenge),JSON.stringify({userId:user.id,version:user.sessionVersion}),'EX',300);
  return challenge;
 }
-async function validateSecondFactor(user:MfaUser,code:string):Promise<string|null>{
+async function validateSecondFactorUnchecked(user:MfaUser,code:string):Promise<string|null>{
  if(!user.mfaEnabled||!user.mfaSecretCipher)throw new AppError('Authenticator unavailable',401);
  if(/^\d{6}$/.test(code)){
   if(!await claimOtp(user,code,user.mfaSecretCipher))throw new AppError('Invalid or already used authenticator code',401);
@@ -88,6 +88,19 @@ async function validateSecondFactor(user:MfaUser,code:string):Promise<string|nul
  if(!found||found.usedAt)throw new AppError('Invalid or already used recovery code',401);
  return found.id;
 }
+// All second-factor verification paths, including recovery rotation and
+// sensitive admin actions, share one atomic account-wide guessing budget.
+// A valid factor releases its own reservation without erasing other failures.
+async function validateSecondFactor(user:MfaUser,code:string):Promise<string|null>{
+ const redis=getRedis(),k='mfa:failure:'+user.id;
+ const admitted=await redis.eval("local n=tonumber(redis.call('GET',KEYS[1]) or '0'); if n>=10 then return 0 end; n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],600) end; return 1",1,k);
+ if(admitted!==1)throw new AppError('Too many verification failures; retry later',429);
+ const release=()=>redis.eval("local n=tonumber(redis.call('GET',KEYS[1]) or '0'); if n==1 then redis.call('DEL',KEYS[1]) elseif n>1 then redis.call('DECR',KEYS[1]) end; return 1",1,k);
+ let result:string|null;
+ try{result=await validateSecondFactorUnchecked(user,code);}
+ catch(e){if(!(e instanceof AppError&&e.statusCode===401))await release();throw e;}
+ await release();return result;
+}
 export async function consumeMfaChallenge(challenge:string,code:string){
  const redis=getRedis(),k=challengeKey(challenge),attemptKey=challengeAttempts(challenge);
  const raw=await redis.get(k);
@@ -97,10 +110,7 @@ export async function consumeMfaChallenge(challenge:string,code:string){
  const pending=JSON.parse(raw) as {userId:string,version:number};
  const user=await prisma.user.findUnique({where:{id:pending.userId},select:{id:true,email:true,mfaEnabled:true,mfaSecretCipher:true,sessionVersion:true,isActive:true}});
  if(!user?.isActive||user.sessionVersion!==pending.version)throw new AppError('Verification expired',401);
- const failKey='mfa:failure:'+user.id;
- if(Number(await redis.get(failKey)??0)>=10)throw new AppError('Too many verification failures; retry later',429);
- let recovery:string|null;
- try{recovery=await validateSecondFactor(user,code);}catch(e){if(e instanceof AppError&&e.statusCode===401)await redis.eval("local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],600) end; return n",1,failKey);throw e;}
+ const recovery=await validateSecondFactor(user,code);
  // Atomically consume the password-verified challenge; concurrent completions
  // cannot issue multiple sessions or consume multiple recovery codes.
  if(await redis.getdel(k)!==raw)throw new AppError('Verification already used',401);
@@ -108,7 +118,7 @@ export async function consumeMfaChallenge(challenge:string,code:string){
   const result=await prisma.mfaRecoveryCode.updateMany({where:{id:recovery,userId:user.id,usedAt:null},data:{usedAt:new Date()}});
   if(!result.count)throw new AppError('Recovery code already used',401);
  }
- await redis.del(attemptKey,failKey);
+ await redis.del(attemptKey);
  return {id:user.id,version:user.sessionVersion};
 }
 export async function rotateRecoveryCodes(userId:string,password:string,code:string){

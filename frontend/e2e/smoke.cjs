@@ -20,8 +20,8 @@ async function run(){
   let browser;
   try{
     browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox']});
-    const context=await browser.newContext();
-    const page=await context.newPage(),pageErrors=[];
+    let context=await browser.newContext();
+    let page=await context.newPage();const pageErrors=[];
     page.setDefaultTimeout(12000);
     page.on('pageerror',e=>pageErrors.push(e.message));
     const login=async(email,password,role)=>{
@@ -44,12 +44,15 @@ async function run(){
     await page.getByText('Code generated.',{exact:true}).waitFor();
     const code=await page.locator('p.font-mono.select-all').textContent();
     assert.match(code,/^[A-Za-z0-9_-]{32}$/);
-    await logout();
+    // Keep the faculty session active: logout deliberately revokes its QR.
+    const facultyContext=context;
+    context=await browser.newContext();page=await context.newPage();page.setDefaultTimeout(12000);page.on('pageerror',e=>pageErrors.push(e.message));
     await login('student@edupulse.com','Student@123','Student');
     await page.getByRole('button',{name:'Attendance',exact:true}).click();
     await page.getByLabel('Attendance code',{exact:true}).fill(code);
     await page.getByRole('button',{name:'Check in',exact:true}).click();
     await page.getByText(/Attendance recorded as/).waitFor();
+    const facultyPage=facultyContext.pages()[0];await facultyPage.getByRole('button',{name:'Sign out',exact:true}).click();await facultyPage.getByRole('button',{name:'Sign in',exact:true}).waitFor();await facultyContext.close();
     await page.reload();await page.getByText('Student workspace',{exact:true}).waitFor();
     const cookies=await context.cookies();
     const refresh=cookies.find(c=>c.name==='edu_refresh');
