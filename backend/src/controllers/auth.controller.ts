@@ -2,6 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import { AuthService, clearSession, refreshSeconds } from '../services/auth.service';
 import { config } from '../config';
 import { AppError } from '../utils/error';
+import {checkLoginFailures,recordLoginFailure,clearLoginFailures} from '../middleware/throttle';
+import {startMfaSetup,finishMfaSetup,rotateRecoveryCodes,disableMfa} from '../services/mfa.service';
 const authService=new AuthService();
 const cookieOptions={httpOnly:true,secure:config.nodeEnv==='production',sameSite:'strict' as const,path:'/api/v1/auth'};
 const refreshCookie=(req:Request) => {
@@ -18,10 +20,30 @@ export class AuthController {
   async login(req:Request,res:Response,next:NextFunction) {
     try{
       browserOrigin(req);
-      const {refreshToken,...data}=await authService.login(req.body.email,req.body.password);
+      const {email,password}=req.body;
+      if(!await checkLoginFailures(email,req.ip))return res.status(429).json({success:false,message:'Too many unsuccessful sign-in attempts; retry later'});
+      let result;try{result=await authService.login(email,password);}catch(e){if(e instanceof AppError&&e.statusCode===401)await recordLoginFailure(email,req.ip);throw e;}
+      await clearLoginFailures(email,req.ip);
+      if('requiresMfa' in result)return res.clearCookie('edu_refresh',cookieOptions).status(202).json({success:true,data:result});
+      const {refreshToken,...data}=result;
       res.cookie('edu_refresh',refreshToken,{...cookieOptions,maxAge:refreshSeconds*1000});
       res.json({success:true,data});
     }catch(e){next(e);}
+  }
+  async verifyMfa(req:Request,res:Response,next:NextFunction){
+    try{browserOrigin(req);const {refreshToken,...data}=await authService.verifyMfa(req.body.challenge,req.body.code);res.cookie('edu_refresh',refreshToken,{...cookieOptions,maxAge:refreshSeconds*1000});res.json({success:true,data});}catch(e){next(e);}
+  }
+  async setupMfa(req:Request,res:Response,next:NextFunction){
+    try{browserOrigin(req);const actor=(req as any).user;res.json({success:true,data:await startMfaSetup(actor.id,actor.sid,req.body.password)});}catch(e){next(e);}
+  }
+  async enableMfa(req:Request,res:Response,next:NextFunction){
+    try{browserOrigin(req);const actor=(req as any).user;const recoveryCodes=await finishMfaSetup(actor.id,actor.sid,req.body.code);res.clearCookie('edu_refresh',cookieOptions).json({success:true,data:{recoveryCodes}});}catch(e){next(e);}
+  }
+  async rotateRecovery(req:Request,res:Response,next:NextFunction){
+    try{browserOrigin(req);const recoveryCodes=await rotateRecoveryCodes((req as any).user.id,req.body.password,req.body.code);res.clearCookie('edu_refresh',cookieOptions).json({success:true,data:{recoveryCodes}});}catch(e){next(e);}
+  }
+  async disableMfa(req:Request,res:Response,next:NextFunction){
+    try{browserOrigin(req);await disableMfa((req as any).user.id,req.body.password,req.body.code);res.clearCookie('edu_refresh',cookieOptions).json({success:true,message:'Authenticator disabled; sign in again'});}catch(e){next(e);}
   }
   async refreshToken(req:Request,res:Response,next:NextFunction) {
     try{

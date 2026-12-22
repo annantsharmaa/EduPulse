@@ -1,6 +1,6 @@
 # EduPulse
 
-**A deployable, role-scoped academic workspace** · React / Vite · Express / TypeScript · PostgreSQL / Prisma · Redis · Docker / Caddy
+**EduPulse 3 · secure, deployable academic workspace** · React / Vite · Express / TypeScript · PostgreSQL / Prisma · Redis · Docker / Caddy
 
 [![Validation](https://github.com/annantsharmaa/EduPulse/actions/workflows/ci.yml/badge.svg)](https://github.com/annantsharmaa/EduPulse/actions/workflows/ci.yml)
 [![Production container smoke](https://github.com/annantsharmaa/EduPulse/actions/workflows/deployment.yml/badge.svg)](https://github.com/annantsharmaa/EduPulse/actions/workflows/deployment.yml)
@@ -10,17 +10,18 @@ EduPulse connects five institutional roles to live database workflows with expli
 ## Start here
 
 - [Production deployment guide](docs/DEPLOYMENT.md): deploy with Docker Compose and Caddy, generate secrets, bootstrap an administrator, backup and verify restore.
-- [Release audit and verification matrix](docs/RELEASE-AUDIT.md): specific bugs found, fixes, test coverage and remaining limits.
+- [Release 3 audit and verification matrix](docs/RELEASE-AUDIT-V3.md): newly uncovered issues and verified changes.
+- [Previous release audit](docs/RELEASE-AUDIT.md): baseline issues from EduPulse 2.
 
 ## Roles and real workflows
 
 | Role | Features |
 |---|---|
-| Student | Scoped subjects/timetable, QR or code attendance, personal attendance/mark history, assignment submissions and grades, leave requests/cancellation, fees, notifications, course discussions |
-| Faculty | Assigned subject search and roster, repeat-safe attendance and time-limited QR, named assessments, assignments, feedback/grading, course discussions and descriptive attendance insights |
+| Student | Scoped subjects/timetable, QR/code attendance by period, personal attendance/mark history, assignment submissions and grades, leave requests/cancellation, fees, notifications, course discussions |
+| Faculty | Assigned subject search and roster, atomic bulk and period attendance and time-limited QR, named assessments, assignments, feedback/grading, course discussions and descriptive attendance insights |
 | HOD | Department-scoped academic history/directory, leave review with notification, department discussions and attendance insights |
-| Admin | Account provisioning (student, faculty, HOD, linked parent), account activation/reset and auditing, course/semester/subject/timetable setup, explicit enrollment, fee ledger, institution reports |
-| Parent | Linked student's academic history, timetable, assignment grades, attendance, fee records and leave status, without access to unrelated students |
+| Admin | Account provisioning (student, faculty, HOD, linked parent), account activation/reset and auditing, course/semester/subject/timetable setup, explicit enrollment, semester progression, multi-child guardian links, append-only fee ledger, institution reports |
+| Parent | Academic history for explicitly linked children, timetable, assignment grades, attendance, fee records and leave status, without access to unrelated students |
 
 QR attendance uses 120-second codes, verifies enrollment/issuer and never overwrites manually entered attendance. Camera scanning is optional where supported; a manual code works in any supported browser. Course discussions contain plain text and can be archived by in-scope staff. Fee administration records independently verified transactions; it does not take payments. Insights use transparent attendance thresholds, not claims of AI prediction.
 
@@ -41,12 +42,13 @@ flowchart LR
 ### Security
 
 - In-memory access tokens, rotating HttpOnly / SameSite refresh cookies (Secure in production), current-role checks, cross-tab identity and stale request protection.
-- Forced temporary password change; password reset, disable and sign-out-all revoke existing sessions via database session version.
+- Forced temporary password change; password reset, disable and sign-out-all revoke existing sessions via database session version. TOTP MFA and one-use recovery codes; encrypted authenticator secret, MFA mandatory for ADMIN/HOD in production by default. Operator recovery requires explicit confirmation.
+- Absolute session lifetime (30 days by default), server-verified identity and Redis-backed throttling.
 - Explicit subject enrollment and role/ownership filters on all records and mutations. Historical own records survive enrollment changes.
 - Input validation, login limits, no-store API responses, scoped audit events, validation for named marks, submissions, leave dates and timetable conflicts.
 - HTTPS same-origin production proxy; database/Redis private; separate migration owner and limited CRUD runtime DB credentials; no seed or demo accounts in production.
-- Versioned migrations and database constraints; no silent deletion of conflicting legacy records.
-- Vite code splitting, searchable paginated selectors/history, CSV export of visible records with spreadsheet formula protection, and retry/error states.
+- Versioned migrations and database constraints; no silent deletion of conflicting legacy records. Historical assessment, attendance and payment references remain intact. Payment/refund references and security audit events are append-only at the runtime database role.
+- Vite code splitting, searchable paginated selectors/history, lightweight dashboard summary, CSV export of visible records with spreadsheet formula protection, and retry/error states.
 
 ## Local development
 
@@ -96,20 +98,20 @@ All endpoints are under `/api/v1`, except `/health` (liveness) and `/ready` (dat
 
 | Area | Endpoints |
 |---|---|
-| Auth | login, refresh-token, profile, password, logout, logout-all; admin-only student register |
-| Scoped data | dashboard, students, catalog/subjects, records/{attendance,marks,assignments,submissions,timetable,notifications,fees,leaves}, insights |
-| Attendance | attendance, attendance/code, attendance/check-in |
+| Auth | login, refresh-token, profile, password, logout, logout-all, authenticator setup/enable/verify/disable/recovery codes; admin-only student register |
+| Scoped data | dashboard/summary, dashboard (legacy compatibility), students, catalog/subjects, records/{attendance,marks,assignments,submissions,timetable,notifications,fees,leaves}, insights |
+| Attendance | attendance, attendance/batch, attendance/eligibility, attendance/code, attendance/check-in |
 | Academic | academics/marks, academics/assignments, academics/assignments/:id/submit, academics/submissions/:id/grade |
 | Leave | leaves, leaves/:id review, leaves/:id/cancel |
 | Discussions | discussions, discussions/:id/replies, discussions/:id/archive |
-| Administration | admin/users, per-user status/reset-password, admin/catalog/options, departments, courses, semesters, subjects, enrollments, timetable, fees, audit |
+| Administration | admin/users, per-user status/reset-password/reset-mfa, admin/catalog/options, departments, courses, semesters, subjects, enrollments, guardian links, student progression, semester status, timetable, fees, audit |
 | Notifications | dashboard/notifications/:id/read |
 
 Permissions and inputs are enforced by the backend; the UI never grants authority.
 
 ## Validate and test
 
-Set test environment to a **disposable** PostgreSQL database ending in `_test`, Redis, distinct JWT secrets, `NODE_ENV=test` and (browser tests) `FRONTEND_URL=http://127.0.0.1:3000`.
+Set test environment to a **disposable** PostgreSQL database ending in `_test`, Redis, distinct JWT secrets and a 64-hex MFA encryption key, `NODE_ENV=test` and (browser tests) `FRONTEND_URL=http://127.0.0.1:3000`.
 
 ```bash
 cd backend

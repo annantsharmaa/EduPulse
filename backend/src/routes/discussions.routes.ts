@@ -19,7 +19,7 @@ router.get('/',async(req,res,next)=>{
 });
 router.post('/',authorize('STUDENT','FACULTY','HOD'),validate(z.object({body:z.object({subjectId:z.string().min(1).max(100),title:z.string().trim().min(3).max(150),body:z.string().trim().min(1).max(2000)}).strict()})),async(req,res,next)=>{
  try{const actor=(req as any).user;
-  if(!await prisma.subject.findFirst({where:{AND:[{id:req.body.subjectId},await subjectScope(actor)]},select:{id:true}}))throw new AppError('Subject not found',404);
+  if(!await prisma.subject.findFirst({where:{AND:[{id:req.body.subjectId},await subjectScope(actor,true)]},select:{id:true}}))throw new AppError('Subject not found',404);
   const data=await prisma.discussion.create({data:{...req.body,authorId:actor.id},select:{id:true,title:true}});res.status(201).json({success:true,data});
  }catch(e){next(e);}
 });
@@ -33,7 +33,7 @@ router.get('/:id/replies',async(req,res,next)=>{
  }catch(e){next(e);}
 });
 router.post('/:id/replies',authorize('STUDENT','FACULTY','HOD'),validate(z.object({body:z.object({body:z.string().trim().min(1).max(2000)}).strict()})),async(req,res,next)=>{
- try{const actor=(req as any).user,scope=await subjectScope(actor);
+ try{const actor=(req as any).user,scope=await subjectScope(actor,true);
   const data=await prisma.$transaction(async tx=>{const visible=await tx.discussion.findFirst({where:{id:req.params.id,archived:false,subject:scope},select:{id:true}});if(!visible)throw new AppError('Discussion not found',404);return tx.discussionReply.create({data:{discussionId:visible.id,authorId:actor.id,body:req.body.body},select:{id:true}});},{isolationLevel:'Serializable'});
   res.status(201).json({success:true,data});
  }catch(e){next(e);}

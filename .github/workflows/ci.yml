@@ -30,8 +30,10 @@ jobs:
       REDIS_URL: redis://localhost:6379
       JWT_ACCESS_SECRET: ci-only-access-secret-not-production-12345
       JWT_REFRESH_SECRET: ci-only-refresh-secret-not-production-67890
+      MFA_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
       RATE_LIMIT_MAX_REQUESTS: '2000'
       FRONTEND_URL: http://127.0.0.1:3000
+      INSTITUTION_TIMEZONE: UTC
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

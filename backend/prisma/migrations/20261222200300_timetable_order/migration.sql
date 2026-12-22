@@ -1,0 +1,3 @@
+ALTER TABLE "timetable" ADD COLUMN "dayOrder" INTEGER NOT NULL DEFAULT 1;
+UPDATE "timetable" SET "dayOrder" = CASE upper("dayOfWeek") WHEN 'MONDAY' THEN 1 WHEN 'TUESDAY' THEN 2 WHEN 'WEDNESDAY' THEN 3 WHEN 'THURSDAY' THEN 4 WHEN 'FRIDAY' THEN 5 WHEN 'SATURDAY' THEN 6 WHEN 'SUNDAY' THEN 7 ELSE 8 END;
+CREATE INDEX "timetable_dayOrder_startTime_idx" ON "timetable"("dayOrder","startTime");

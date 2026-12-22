@@ -1,7 +1,22 @@
 #!/bin/sh
 set -eu
-[ "$#" -eq 1 ] && [ -f "$1" ] || { echo "Usage: $0 <backup.dump>" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -f "$1" ] || { echo "Usage: $0 <backup.dump> [--allow-legacy-without-checksum]" >&2; exit 2; }
 src="$1"
+legacy="${2:-}"
+case "$legacy" in ""|--allow-legacy-without-checksum) ;; *) exit 2 ;; esac
+if [ -f "$src.sha256" ]; then
+    expected=$(cat "$src.sha256")
+    actual=$(sha256sum < "$src" | cut -d " " -f 1)
+    if ! printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' || [ "$expected" != "$actual" ]; then
+        echo 'Backup checksum mismatch or invalid checksum. Refusing to restore.' >&2
+        exit 1
+    fi
+elif [ "$legacy" = --allow-legacy-without-checksum ]; then
+    echo 'Warning: legacy backup has no stored checksum; archive integrity cannot be independently checked.' >&2
+else
+    echo 'Checksum sidecar missing. For known pre-release legacy backups only, use --allow-legacy-without-checksum.' >&2
+    exit 1
+fi
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 compose() {
     docker compose --env-file "$here/.env" -f "$here/compose.production.yml" "$@"

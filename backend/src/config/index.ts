@@ -12,10 +12,13 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(32),
   JWT_ACCESS_EXPIRY: z.string().regex(/^[1-9]\d*[smhd]$/).default('15m'),
   JWT_REFRESH_EXPIRY: z.string().regex(/^[1-9]\d*[smhd]$/).default('7d'),
+  JWT_SESSION_MAX_AGE: z.string().regex(/^[1-9]\d*[smhd]$/).default('30d'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.string().optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
+  MFA_ENCRYPTION_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
+  MFA_REQUIRED_ROLES: z.string().default(''),
   TRUST_PROXY: z.enum(['0','1']).default('0'),
   INSTITUTION_TIMEZONE: z.string().default('Asia/Kolkata'),
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
@@ -31,7 +34,13 @@ const origin = new URL(env.FRONTEND_URL);
 if (origin.origin !== env.FRONTEND_URL) throw new Error('FRONTEND_URL must be an exact origin without a trailing slash');
 if (env.NODE_ENV === 'production' && origin.protocol !== 'https:') throw new Error('Production requires HTTPS FRONTEND_URL');
 try { new Intl.DateTimeFormat('en-IN',{timeZone:env.INSTITUTION_TIMEZONE}).format(); } catch { throw new Error('Invalid INSTITUTION_TIMEZONE'); }
+const roles=env.MFA_REQUIRED_ROLES.split(',').map(x=>x.trim()).filter(Boolean);
+if(roles.some(x=>!['ADMIN','HOD','FACULTY','STUDENT','PARENT'].includes(x))) throw new Error('Invalid MFA_REQUIRED_ROLES');
+if((env.NODE_ENV==='production'||roles.length)&&!env.MFA_ENCRYPTION_KEY) throw new Error('MFA_ENCRYPTION_KEY is required');
+if(env.MFA_ENCRYPTION_KEY&&[env.JWT_ACCESS_SECRET,env.JWT_REFRESH_SECRET].includes(env.MFA_ENCRYPTION_KEY)) throw new Error('Use a distinct MFA encryption key');
 export const config = {
+  mfaKey:env.MFA_ENCRYPTION_KEY,
+  mfaRequiredRoles:roles,
   trustProxy: Number(env.TRUST_PROXY),
   institutionTimezone: env.INSTITUTION_TIMEZONE,
   port: env.PORT,
@@ -43,6 +52,7 @@ export const config = {
     refreshSecret: env.JWT_REFRESH_SECRET,
     accessExpiry: env.JWT_ACCESS_EXPIRY,
     refreshExpiry: env.JWT_REFRESH_EXPIRY,
+    sessionMaxAge: env.JWT_SESSION_MAX_AGE,
   },
   email: {
     host: env.SMTP_HOST,

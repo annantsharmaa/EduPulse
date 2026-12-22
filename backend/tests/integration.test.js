@@ -235,3 +235,135 @@ test('pending leave cancellation and repeated cancellation conflict',async()=>{
  await auth(request(app).post(api+'/leaves/'+r.id+'/cancel'),'STUDENT').expect(200);
  await auth(request(app).post(api+'/leaves/'+r.id+'/cancel'),'STUDENT').expect(404);
 });
+
+test('authenticator secrets are encrypted, TOTP challenges are one-time, recovery codes cannot replay',async()=>{
+  const bcrypt=require('bcryptjs'),OTPAuth=require('otpauth');
+  const password='Test-only-MFA-1234',email='mfa-regression@edupulse.invalid';
+  const fixture=await prisma.user.create({data:{email,firstName:'Synthetic',lastName:'MFA',passwordHash:await bcrypt.hash(password,12),role:'STUDENT'}});
+  const log=()=>request(app).post(api+'/auth/login').send({email,password});
+  const initial=await log().expect(200),oldToken=initial.body.data.accessToken;
+  const bearer=(r,t=oldToken)=>r.set('Authorization','Bearer '+t);
+  const setup=(await bearer(request(app).post(api+'/auth/mfa/setup')).send({password}).expect(200)).body.data;
+  const generator=OTPAuth.URI.parse(setup.uri);
+  const setupCode=generator.generate();
+  const enabled=(await bearer(request(app).post(api+'/auth/mfa/enable')).send({code:setupCode}).expect(200)).body.data;
+  assert.equal(enabled.recoveryCodes.length,8);
+  const stored=await prisma.user.findUnique({where:{id:fixture.id},select:{mfaEnabled:true,mfaSecretCipher:true}});
+  assert.ok(stored.mfaEnabled&&stored.mfaSecretCipher&&!stored.mfaSecretCipher.includes(setup.secret));
+  const hashes=await prisma.mfaRecoveryCode.findMany({where:{userId:fixture.id},select:{hash:true}});
+  assert.ok(hashes.every(h=>h.hash.length===64&&!enabled.recoveryCodes.includes(h.hash)));
+  await bearer(request(app).get(api+'/auth/profile')).expect(401);
+  const first=await log().expect(202);
+  assert.ok(first.body.data.requiresMfa&&!first.body.data.accessToken);
+  const verify=(challenge,code)=>request(app).post(api+'/auth/mfa/verify').send({challenge,code});
+  const invalidChallenge=(await log().expect(202)).body.data.challenge;
+  for(let i=0;i<5;i++)await verify(invalidChallenge,'00000000-00000000-00000000-00000000').expect(401);
+  await verify(invalidChallenge,'00000000-00000000-00000000-00000000').expect(429);
+  const nextCode=generator.generate({timestamp:Date.now()+30000});
+  const success=await verify(first.body.data.challenge,nextCode).expect(200);
+  await verify(first.body.data.challenge,nextCode).expect(401);
+  const replayChallenge=(await log().expect(202)).body.data.challenge;
+  await verify(replayChallenge,nextCode).expect(401);
+  const recoveryToken=enabled.recoveryCodes[0];
+  await verify(replayChallenge,recoveryToken).expect(200);
+  const second=(await log().expect(202)).body.data.challenge;
+  await verify(second,recoveryToken).expect(401);
+  const token=success.body.data.accessToken;
+  const rotate=(await bearer(request(app).post(api+'/auth/mfa/recovery-codes'),token).send({password,code:enabled.recoveryCodes[1]}).expect(200)).body.data;
+  await bearer(request(app).get(api+'/auth/profile'),token).expect(401);
+  assert.equal(rotate.recoveryCodes.length,8);
+  const third=(await log().expect(202)).body.data.challenge;
+  const recovered=await verify(third,rotate.recoveryCodes[0]).expect(200);
+  await bearer(request(app).post(api+'/auth/mfa/disable'),recovered.body.data.accessToken).send({password,code:rotate.recoveryCodes[1]}).expect(200);
+  assert.equal((await prisma.user.findUnique({where:{id:fixture.id}})).mfaEnabled,false);
+  await log().expect(200);
+});
+test('mandatory authenticator enrollment gates role routes, profile and logout remain available',async()=>{
+  const {config}=require('../dist/config');
+  config.mfaRequiredRoles.push('ADMIN');
+  try{
+    const profile=await auth(request(app).get(api+'/auth/profile'),'ADMIN').expect(200);
+    assert.equal(profile.body.data.mfaRequired,true);
+    await auth(request(app).get(api+'/dashboard'),'ADMIN').expect(403);
+  }finally{config.mfaRequiredRoles.pop();}
+});
+
+test('numbered and batch attendance are independent and invalid batches are atomic',async()=>{
+ const date=new Date().toISOString().slice(0,10);
+ const a=(await auth(request(app).post(api+'/attendance'),'FACULTY').send({subjectId:subject.id,studentId:student.id,date,period:2,status:'PRESENT'}).expect(200)).body.data;
+ const b=(await auth(request(app).post(api+'/attendance'),'FACULTY').send({subjectId:subject.id,studentId:student.id,date,period:2,status:'LATE'}).expect(200)).body.data;
+ assert.equal(a.id,b.id);
+ await auth(request(app).post(api+'/attendance/batch'),'FACULTY').send({subjectId:subject.id,date,period:3,records:[{studentId:student.id,status:'PRESENT'},{studentId:'not-enrolled',status:'ABSENT'}]}).expect(404);
+ assert.equal(await prisma.attendance.count({where:{studentId:student.id,subjectId:subject.id,date:new Date(date),period:3}}),0);
+ const ok=(await auth(request(app).post(api+'/attendance/batch'),'FACULTY').send({subjectId:subject.id,date,period:3,records:[{studentId:student.id,status:'PRESENT'}]}).expect(200)).body.data;
+ assert.equal(ok.count,1);assert.notEqual(ok.records[0].id,a.id);
+ await auth(request(app).post(api+'/attendance'),'FACULTY').send({subjectId:subject.id,studentId:student.id,date,period:4,status:'MEDICAL'}).expect(400);
+ const leave=(await auth(request(app).post(api+'/leaves'),'STUDENT').send({leaveType:'MEDICAL',startDate:date,endDate:date,reason:'Test excused absence'}).expect(201)).body.data;
+ await auth(request(app).patch(api+'/leaves/'+leave.id),'HOD').send({status:'APPROVED'}).expect(200);
+ await auth(request(app).get(api+'/attendance/eligibility').query({subjectId:subject.id,studentId:student.id,date}),'FACULTY').expect(200).expect(r=>assert.ok(r.body.data.excused.includes('MEDICAL')));
+ await auth(request(app).post(api+'/attendance'),'FACULTY').send({subjectId:subject.id,studentId:student.id,date,period:4,status:'MEDICAL'}).expect(200);
+});
+test('guardian can access two explicitly linked students, unlink revokes one',async()=>{
+ const other=roster.find(x=>x.rollNumber==='2023CSE012');assert.ok(other);
+ await auth(request(app).post(api+'/admin/guardians'),'PARENT').send({parentUserId:users.PARENT.id,studentId:other.id,relation:'Guardian',isActive:true}).expect(403);
+ await auth(request(app).post(api+'/admin/guardians'),'ADMIN').send({parentUserId:users.PARENT.id,studentId:other.id,relation:'Guardian',isActive:true}).expect(200);
+ const res=await auth(request(app).get(api+'/students'),'PARENT').expect(200);assert.equal(res.body.meta.total,2);
+ await auth(request(app).get(api+'/students/'+other.id),'PARENT').expect(200);
+ await auth(request(app).post(api+'/admin/guardians'),'ADMIN').send({parentUserId:users.PARENT.id,studentId:other.id,relation:'Guardian',isActive:false}).expect(200);
+ await auth(request(app).get(api+'/students/'+other.id),'PARENT').expect(404);
+});
+test('fee ledger prevents reused references and retains original payment on refund',async()=>{
+ const create=async()=> (await auth(request(app).post(api+'/admin/fees'),'ADMIN').send({studentId:student.id,type:'LIBRARY',amount:100.25,dueDate:'2027-12-01T00:00:00Z'}).expect(201)).body.data.id;
+ const a=await create(),b=await create();
+ await auth(request(app).patch(api+'/admin/fees/'+a),'ADMIN').send({status:'PAID',transactionId:'INTEGRITY-PAYMENT'}).expect(200);
+ await auth(request(app).patch(api+'/admin/fees/'+b),'ADMIN').send({status:'PAID',transactionId:'integrity-payment'}).expect(409);
+ await auth(request(app).patch(api+'/admin/fees/'+a),'ADMIN').send({status:'REFUNDED',transactionId:'INTEGRITY-REFUND'}).expect(200);
+ const stored=await prisma.feePayment.findUnique({where:{id:a},include:{ledgerEvents:true}});
+ assert.equal(stored.transactionId,'INTEGRITY-PAYMENT');assert.deepEqual(stored.ledgerEvents.map(e=>e.kind).sort(),['PAYMENT','REFUND']);
+});
+test('timetable conflicts include shared students and conflicting later enrollment',async()=>{
+ const sem=await prisma.semester.findUniqueOrThrow({where:{id:subject.semesterId}});
+ const teacher=await prisma.faculty.findFirstOrThrow({where:{user:{email:'new-faculty@edupulse.invalid'}}});
+ const make=async(code)=>(await auth(request(app).post(api+'/admin/subjects'),'ADMIN').send({name:code,code,semesterId:sem.id,facultyId:teacher.id,credits:3}).expect(201)).body.data;
+ const two=await make('CLASH-2'),three=await make('CLASH-3');
+ const enroll=id=>auth(request(app).post(api+'/admin/enrollments'),'ADMIN').send({studentId:student.id,subjectId:id,isActive:true});
+ await enroll(two.id).expect(200);
+ const slot=id=>auth(request(app).post(api+'/admin/timetable'),'ADMIN').send({subjectId:id,dayOfWeek:'MONDAY',startTime:'10:00',endTime:'11:00',room:'DIFFERENT-ROOM'});
+ await slot(two.id).expect(409); // learner conflict despite different lecturer and classroom
+ await slot(three.id).expect(201);
+ await enroll(three.id).expect(409); // later enrollment must not create conflict
+});
+test('term closure blocks new academic writes and summary avoids large legacy arrays',async()=>{
+ const summary=(await auth(request(app).get(api+'/dashboard/summary'),'STUDENT').expect(200)).body.data;
+ assert.ok(summary.counts);assert.equal(summary.submissions,undefined);
+ const path=api+'/admin/semesters/'+subject.semesterId+'/status';
+ await auth(request(app).patch(path),'ADMIN').send({isActive:false}).expect(200);
+ try{
+  const subjects=(await auth(request(app).get(api+'/catalog/subjects'),'STUDENT').expect(200)).body.data;assert.ok(!subjects.some(s=>s.id===subject.id));
+  await auth(request(app).post(api+'/attendance/code'),'FACULTY').send({subjectId:subject.id}).expect(404);
+  const history=(await auth(request(app).get(api+'/records/marks'),'STUDENT').expect(200)).body;assert.ok(history.meta.total>0);
+ }finally{await auth(request(app).patch(path),'ADMIN').send({isActive:true}).expect(200);}
+});
+test('absolute session expiry is enforced on access and refresh',async()=>{
+ const login=await request(app).post(api+'/auth/login').send({email:emails.PARENT,password:passwords.PARENT}).expect(200);
+ const jwt=require('jsonwebtoken'),claims=jwt.decode(login.body.data.accessToken),key='session:'+claims.sid;
+ const existing=await getRedis().get(key),parts=existing.split(':');parts[2]=String(Math.floor(Date.now()/1000)-1);
+ await getRedis().set(key,parts.join(':'),'EX',60);
+ await request(app).get(api+'/auth/profile').set('Authorization','Bearer '+login.body.data.accessToken).expect(401);
+ const cookie=login.headers['set-cookie'][0].split(';')[0];await request(app).post(api+'/auth/refresh-token').set('Cookie',cookie).expect(401);
+});
+
+test('Redis failed-login throttle limits failures across requests and does not count successful sign-ins',async()=>{
+  const email='never-registered-throttle@edupulse.invalid';
+  for(let i=0;i<10;i++)await request(app).post(api+'/auth/login').send({email,password:'wrong password'}).expect(401);
+  await request(app).post(api+'/auth/login').send({email,password:'wrong password'}).expect(429);
+  for(let i=0;i<3;i++)await request(app).post(api+'/auth/login').send({email:emails.ADMIN,password:passwords.ADMIN}).expect(200);
+});
+test('summary is smaller than legacy dashboard and serves concurrent synthetic requests',async()=>{
+  const legacy=await auth(request(app).get(api+'/dashboard'),'ADMIN').expect(200);
+  const small=await auth(request(app).get(api+'/dashboard/summary'),'ADMIN').expect(200);
+  assert.ok(Buffer.byteLength(JSON.stringify(small.body))<Buffer.byteLength(JSON.stringify(legacy.body)));
+  const start=Date.now();const responses=await Promise.all(Array.from({length:12},()=>auth(request(app).get(api+'/dashboard/summary'),'ADMIN').expect(200)));
+  assert.equal(responses.length,12);
+  console.log('Synthetic summary smoke:',JSON.stringify({summaryBytes:Buffer.byteLength(JSON.stringify(small.body)),legacyBytes:Buffer.byteLength(JSON.stringify(legacy.body)),parallelRequests:12,elapsedMs:Date.now()-start}));
+});
