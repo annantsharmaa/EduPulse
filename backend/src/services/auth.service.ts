@@ -5,19 +5,21 @@ import jwt from 'jsonwebtoken';
 import { createHash, randomUUID } from 'crypto';
 import { config } from '../config';
 import { AppError } from '../utils/error';
+import {audit} from './audit.service';
 
 const issuer = 'edupulse';
 const audience = 'edupulse-api';
-export const publicUser = {id:true,email:true,firstName:true,lastName:true,role:true,isActive:true} as const;
+export const publicUser = {id:true,email:true,firstName:true,lastName:true,role:true,isActive:true,mustChangePassword:true} as const;
 const seconds = (v:string) => Number(v.slice(0,-1))*({s:1,m:60,h:3600,d:86400}[v.slice(-1)]!);
 export const refreshSeconds = seconds(config.jwt.refreshExpiry);
 const accessSeconds = seconds(config.jwt.accessExpiry);
 const hash = (x:string) => createHash('sha256').update(x).digest('hex');
+const dummyHash=bcrypt.hashSync('not-a-valid-login-secret',12);
 const sessionKey = (id:string) => 'session:'+id;
 export const clearSession = async (sid:string) => getRedis().del(sessionKey(sid));
-export const sessionMatches = async (sid:string, sub:string) => {
+export const sessionMatches = async (sid:string, sub:string, version:number) => {
   const value=await getRedis().get(sessionKey(sid));
-  return value?.startsWith(sub+':') === true;
+  return value?.startsWith(sub+':'+version+':') === true;
 };
 function accessToken(user:{id:string},sid:string) {
   return jwt.sign({sub:user.id,sid,typ:'access'},config.jwt.accessSecret,{algorithm:'HS256',expiresIn:accessSeconds,issuer,audience});
@@ -34,35 +36,58 @@ export function verifyToken(token:string,kind:'access'|'refresh') {
 }
 
 export class AuthService {
-  async register(data:any) {
+  async register(data:any,actorId:string) {
     if(data.role!=='STUDENT') throw new AppError('Only student provisioning is supported',400);
     const department=await prisma.department.findUnique({where:{id:data.departmentId},select:{id:true}});
     if(!department) throw new AppError('Unknown department',400);
-    return prisma.user.create({data:{
-      email:data.email,passwordHash:await bcrypt.hash(data.password,12),
-      firstName:data.firstName,lastName:data.lastName,role:'STUDENT',isVerified:false,
+    const passwordHash=await bcrypt.hash(data.password,12);
+    return prisma.$transaction(async tx=>{const created=await tx.user.create({data:{
+      email:data.email,passwordHash,
+      firstName:data.firstName,lastName:data.lastName,role:'STUDENT',isVerified:false,mustChangePassword:true,
       student:{create:{rollNumber:data.rollNumber,departmentId:data.departmentId,semester:data.semester,admissionYear:data.admissionYear,dob:new Date(data.dob)}}
     },select:publicUser});
+    await audit(tx,actorId,'account.provision','User',created.id,{role:'STUDENT'});return created;});
   }
   async login(email:string,password:string) {
-    const user=await prisma.user.findUnique({where:{email},select:{...publicUser,passwordHash:true}});
-    if(!user||!user.isActive||!await bcrypt.compare(password,user.passwordHash)) throw new AppError('Invalid credentials',401);
+    const user=await prisma.user.findUnique({where:{email},select:{...publicUser,passwordHash:true,sessionVersion:true}});
+    const valid=await bcrypt.compare(password,user?.passwordHash??dummyHash);
+    if(!user||!user.isActive||!valid) throw new AppError('Invalid credentials',401);
     const sid=randomUUID(), refreshToken=mintRefresh(user.id,sid);
     await prisma.user.update({where:{id:user.id},data:{lastLogin:new Date()}});
-    await getRedis().set(sessionKey(sid),user.id+':'+hash(refreshToken),'EX',refreshSeconds);
-    const {passwordHash,...profile}=user;
+    await getRedis().set(sessionKey(sid),user.id+':'+user.sessionVersion+':'+hash(refreshToken),'EX',refreshSeconds);
+    const {passwordHash,sessionVersion,...profile}=user;
     return {user:profile,accessToken:accessToken(user,sid),refreshToken};
   }
   async refreshToken(token:string) {
     if(!token) throw new AppError('Missing refresh token',401);
     const {sub,sid}=verifyToken(token,'refresh');
-    const user=await prisma.user.findUnique({where:{id:sub},select:publicUser});
+    const user=await prisma.user.findUnique({where:{id:sub},select:{...publicUser,sessionVersion:true}});
     if(!user?.isActive) throw new AppError('Invalid session',401);
     const rotated=mintRefresh(sub,sid);
     const ok=await getRedis().eval(
       "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]); return 1 else return 0 end",
-      1,sessionKey(sid),sub+':'+hash(token),sub+':'+hash(rotated),refreshSeconds);
+      1,sessionKey(sid),sub+':'+user.sessionVersion+':'+hash(token),sub+':'+user.sessionVersion+':'+hash(rotated),refreshSeconds);
     if(ok!==1) throw new AppError('Invalid or reused refresh token',401);
-    return {user,accessToken:accessToken(user,sid),refreshToken:rotated};
+    const {sessionVersion,...profile}=user;
+    return {user:profile,accessToken:accessToken(user,sid),refreshToken:rotated};
   }
+  async changePassword(userId:string,current:string,replacement:string) {
+    const user=await prisma.user.findUnique({where:{id:userId},select:{passwordHash:true,isActive:true}});
+    if(!user?.isActive||!await bcrypt.compare(current,user.passwordHash))throw new AppError('Current password incorrect',400);
+    if(await bcrypt.compare(replacement,user.passwordHash))throw new AppError('Choose a different password',400);
+    const passwordHash=await bcrypt.hash(replacement,12);
+    await prisma.$transaction(async tx=>{
+      const changed=await tx.user.updateMany({where:{id:userId,passwordHash:user.passwordHash,isActive:true},data:{passwordHash,mustChangePassword:false,sessionVersion:{increment:1}}});
+      if(!changed.count)throw new AppError('Account changed; try again',409);
+      await audit(tx,userId,'account.password_changed','User',userId);
+    });
+  }
+
+  async logoutAll(userId:string) {
+    await prisma.$transaction(async tx=>{
+      await tx.user.update({where:{id:userId},data:{sessionVersion:{increment:1}}});
+      await audit(tx,userId,'account.sessions_revoked','User',userId);
+    });
+  }
+
 }

@@ -103,13 +103,16 @@ test('attendance codes are short-lived, role-restricted and replay-idempotent',a
 test('marks reject out-of-range values and assignments only accept scoped students',async()=>{
   const base={subjectId:subject.id,studentId:student.id,examType:'MIDTERM',marks:99,totalMarks:40};
   await auth(request(app).post(api+'/academics/marks'),'FACULTY').send(base).expect(400);
-  await auth(request(app).post(api+'/academics/marks'),'FACULTY').send({...base,marks:20}).expect(201);
+  const firstMark=await auth(request(app).post(api+'/academics/marks'),'FACULTY').send({...base,marks:20,assessmentName:'Integration assessment'}).expect(201);
+  const updatedMark=await auth(request(app).post(api+'/academics/marks'),'FACULTY').send({...base,marks:21,assessmentName:'Integration assessment'}).expect(201);
+  assert.equal(firstMark.body.data.id,updatedMark.body.data.id);
   const payload={subjectId:subject.id,title:'Integration fixture',deadline:new Date(Date.now()+3600000).toISOString(),maxMarks:10};
   await auth(request(app).post(api+'/academics/assignments'),'STUDENT').send(payload).expect(403);
   const a=await auth(request(app).post(api+'/academics/assignments'),'FACULTY').send(payload).expect(201);
   const path=api+'/academics/assignments/'+a.body.data.id+'/submit';
   const first=await auth(request(app).post(path),'STUDENT').send({content:'Example response'}).expect(200);
-  const second=await auth(request(app).post(path),'STUDENT').send({content:'Replacement attempt'}).expect(200);
+  await auth(request(app).post(path),'STUDENT').send({content:'Replacement attempt'}).expect(409);
+  const second=await auth(request(app).post(path),'STUDENT').send({content:'Example response'}).expect(200);
   assert.equal(first.body.data.id,second.body.data.id);
   assert.equal((await prisma.assignmentSubmission.findUnique({where:{id:first.body.data.id}})).content,'Example response');
   const grade=api+'/academics/submissions/'+first.body.data.id+'/grade';
@@ -123,6 +126,7 @@ test('leave requests have real persisted status transitions',async()=>{
   const payload={leaveType:'CASUAL',startDate:'2027-01-01',endDate:'2027-01-02',reason:'Integration test fixture'};
   await auth(request(app).post(api+'/leaves'),'STUDENT').send({...payload,endDate:'2026-01-01'}).expect(400);
   const r=await auth(request(app).post(api+'/leaves'),'STUDENT').send(payload).expect(201);
+  await auth(request(app).post(api+'/leaves'),'STUDENT').send(payload).expect(409);
   const path=api+'/leaves/'+r.body.data.id;
   await auth(request(app).patch(path),'STUDENT').send({status:'APPROVED'}).expect(403);
   await auth(request(app).patch(path),'HOD').send({status:'APPROVED'}).expect(200);
@@ -153,4 +157,81 @@ test('disabled users cannot use an existing token',async()=>{
   await prisma.user.update({where:{id:users.PARENT.id},data:{isActive:false}});
   try{await auth(request(app).get(api+'/dashboard'),'PARENT').expect(401);}
   finally{await prisma.user.update({where:{id:users.PARENT.id},data:{isActive:true}});}
+});
+
+test('staff and parent provisioning forces password change, reset and logout-all revoke sessions',async()=>{
+  const department=await prisma.department.findUniqueOrThrow({where:{code:'CSE'}});
+  const temp='Temporary-12345',fresh='Replacement-98765';
+  const payload={role:'FACULTY',email:'new-faculty@edupulse.invalid',firstName:'Demo',lastName:'Lecturer',password:temp,departmentId:department.id,designation:'Lecturer'};
+  await auth(request(app).post(api+'/admin/users'),'FACULTY').send(payload).expect(403);
+  const user=(await auth(request(app).post(api+'/admin/users'),'ADMIN').send(payload).expect(201)).body.data;
+  assert.ok(user.mustChangePassword);
+  const login=await request(app).post(api+'/auth/login').send({email:user.email,password:temp}).expect(200);
+  const tok=login.body.data.accessToken;
+  await request(app).get(api+'/dashboard').set('Authorization','Bearer '+tok).expect(403);
+  await request(app).post(api+'/auth/password').set('Authorization','Bearer '+tok).send({currentPassword:temp,newPassword:fresh}).expect(200);
+  await request(app).get(api+'/auth/profile').set('Authorization','Bearer '+tok).expect(401);
+  const a=await request(app).post(api+'/auth/login').send({email:user.email,password:fresh}).expect(200);
+  const b=await request(app).post(api+'/auth/login').send({email:user.email,password:fresh}).expect(200);
+  await request(app).post(api+'/auth/logout-all').set('Authorization','Bearer '+a.body.data.accessToken).expect(200);
+  await request(app).get(api+'/auth/profile').set('Authorization','Bearer '+b.body.data.accessToken).expect(401);
+  await auth(request(app).post(api+'/admin/users/'+user.id+'/reset-password'),'ADMIN').send({password:temp}).expect(200);
+  await request(app).post(api+'/auth/login').send({email:user.email,password:fresh}).expect(401);
+  const p=await auth(request(app).post(api+'/admin/users'),'ADMIN').send({role:'PARENT',email:'new-parent@edupulse.invalid',firstName:'Demo',lastName:'Guardian',password:temp,studentId:student.id,relation:'Guardian'}).expect(201);
+  assert.ok(await prisma.parent.findUnique({where:{userId:p.body.data.id}}));
+});
+test('admin management records catalogue, timetable, and explicit subject enrollment',async()=>{
+  const dep=(await auth(request(app).post(api+'/admin/departments'),'ADMIN').send({name:'Release test department',code:'RELTEST'}).expect(201)).body.data;
+  const opts=(await auth(request(app).get(api+'/admin/catalog/options/departments?search=RELTEST&limit=1'),'ADMIN').expect(200)).body;assert.equal(opts.data[0].id,dep.id);
+  const course=(await auth(request(app).post(api+'/admin/courses'),'ADMIN').send({name:'Release course',code:'RELCOURSE',departmentId:dep.id,duration:4,totalCredits:160}).expect(201)).body.data;
+  await auth(request(app).post(api+'/admin/semesters'),'ADMIN').send({courseId:course.id,semesterNo:1,startDate:'2027-01-01T00:00:00Z',endDate:'2027-06-01T00:00:00Z'}).expect(201);
+  const sem=await prisma.semester.findFirstOrThrow({where:{courseId:course.id}});
+  const faculty=await prisma.faculty.findUniqueOrThrow({where:{userId:users.FACULTY.id}});
+  const oldSem=await prisma.semester.findUniqueOrThrow({where:{id:subject.semesterId}});
+  await auth(request(app).post(api+'/admin/subjects'),'ADMIN').send({name:'Wrong department',code:'WRONGDEP',semesterId:sem.id,facultyId:faculty.id,credits:4}).expect(400);
+  const extra=(await auth(request(app).post(api+'/admin/subjects'),'ADMIN').send({name:'Release test subject',code:'REL-001',semesterId:oldSem.id,facultyId:faculty.id,credits:4}).expect(201)).body.data;
+  const before=(await auth(request(app).get(api+'/catalog/subjects'),'STUDENT').expect(200)).body.data;
+  assert.ok(!before.some(s=>s.id===extra.id));
+  await auth(request(app).post(api+'/admin/enrollments'),'ADMIN').send({studentId:student.id,subjectId:extra.id,isActive:true}).expect(200);
+  const after=(await auth(request(app).get(api+'/catalog/subjects'),'STUDENT').expect(200)).body.data;
+  assert.ok(after.some(s=>s.id===extra.id));
+  const roster=(await auth(request(app).get(api+'/students?subjectId='+extra.id),'FACULTY').expect(200)).body.data;
+  assert.deepEqual(roster.map(r=>r.id),[student.id]);
+  const slot={subjectId:extra.id,dayOfWeek:'MONDAY',startTime:'12:00',endTime:'13:00',room:'RELEASE-TEST'};
+  await auth(request(app).post(api+'/admin/timetable'),'ADMIN').send(slot).expect(201);
+  await auth(request(app).post(api+'/admin/timetable'),'ADMIN').send(slot).expect(409);
+  await auth(request(app).post(api+'/admin/enrollments'),'ADMIN').send({studentId:student.id,subjectId:subject.id,isActive:false}).expect(200);
+  const hist=(await auth(request(app).get(api+'/records/marks?limit=1'),'STUDENT').expect(200)).body;
+  assert.ok(hist.data.length&&hist.meta.total>=1);
+  const scoped=(await auth(request(app).get(api+'/catalog/subjects'),'STUDENT').expect(200)).body.data;
+  assert.ok(!scoped.some(s=>s.id===subject.id));
+  await auth(request(app).post(api+'/admin/enrollments'),'ADMIN').send({studentId:student.id,subjectId:subject.id,isActive:true}).expect(200);
+});
+test('course discussion is scoped, replies persist and moderation hides threads',async()=>{
+  await auth(request(app).get(api+'/discussions'),'PARENT').expect(403);
+  const thread=(await auth(request(app).post(api+'/discussions'),'STUDENT').send({subjectId:subject.id,title:'Integration discussion',body:'Explain the traversal'}).expect(201)).body.data;
+  await auth(request(app).post(api+'/discussions/'+thread.id+'/replies'),'FACULTY').send({body:'Example explanation'}).expect(201);
+  const replies=(await auth(request(app).get(api+'/discussions/'+thread.id+'/replies'),'STUDENT').expect(200)).body.data;
+  assert.equal(replies[0].body,'Example explanation');
+  await auth(request(app).post(api+'/discussions/'+thread.id+'/archive'),'STUDENT').expect(403);
+  await auth(request(app).post(api+'/discussions/'+thread.id+'/archive'),'FACULTY').expect(200);
+  await auth(request(app).get(api+'/discussions/'+thread.id+'/replies'),'STUDENT').expect(404);
+});
+test('fee ledger transitions are verified-reference-only, audit is admin-only',async()=>{
+  const r=(await auth(request(app).post(api+'/admin/fees'),'ADMIN').send({studentId:student.id,type:'LAB',amount:500,dueDate:'2027-01-01T00:00:00Z'}).expect(201)).body.data;
+  await auth(request(app).patch(api+'/admin/fees/'+r.id),'ADMIN').send({status:'PAID'}).expect(400);
+  await auth(request(app).patch(api+'/admin/fees/'+r.id),'STUDENT').send({status:'PAID',transactionId:'TEST-REF'}).expect(403);
+  await auth(request(app).patch(api+'/admin/fees/'+r.id),'ADMIN').send({status:'PAID',transactionId:'TEST-REF'}).expect(200);
+  await auth(request(app).patch(api+'/admin/fees/'+r.id),'ADMIN').send({status:'PENDING'}).expect(409);
+  await auth(request(app).get(api+'/admin/audit'),'FACULTY').expect(403);
+  const audit=(await auth(request(app).get(api+'/admin/audit?limit=1'),'ADMIN').expect(200)).body;
+  assert.ok(audit.meta.total>1);assert.equal(audit.data.length,1);
+  await auth(request(app).get(api+'/insights'),'PARENT').expect(200);
+  await auth(request(app).get(api+'/records/fees'),'FACULTY').expect(403);
+});
+test('pending leave cancellation and repeated cancellation conflict',async()=>{
+ const payload={leaveType:'CASUAL',startDate:'2027-01-05',endDate:'2027-01-06',reason:'Cancellation test'};
+ const r=(await auth(request(app).post(api+'/leaves'),'STUDENT').send(payload).expect(201)).body.data;
+ await auth(request(app).post(api+'/leaves/'+r.id+'/cancel'),'STUDENT').expect(200);
+ await auth(request(app).post(api+'/leaves/'+r.id+'/cancel'),'STUDENT').expect(404);
 });

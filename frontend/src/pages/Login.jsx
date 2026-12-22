@@ -33,7 +33,7 @@ export default function Login(){
           <label className="block text-sm font-semibold">Password<input required type="password" autoComplete="current-password" aria-label="Password" value={password} onChange={e=>setPassword(e.target.value)} className="edu-input mt-2" placeholder="Enter password"/></label>
           <button disabled={loading} className="edu-primary w-full">{loading?'Signing in…':'Sign in'}</button>
         </form>
-        {process.env.REACT_APP_DEMO_MODE==='true'&&<div className="mt-6 border-t border-slate-200 dark:border-slate-700 pt-5"><p className="text-xs text-slate-500 mb-3">Local demo only · fictional seeded accounts</p><div className="flex flex-wrap gap-2">{demoAccounts.map(a=><button disabled={loading} key={a[0]} onClick={e=>submit(e,a)} className="edu-secondary text-xs">{a[0]}</button>)}</div></div>}
+        {import.meta.env.VITE_DEMO_MODE==='true'&&<div className="mt-6 border-t border-slate-200 dark:border-slate-700 pt-5"><p className="text-xs text-slate-500 mb-3">Local demo only · fictional seeded accounts</p><div className="flex flex-wrap gap-2">{demoAccounts.map(a=><button disabled={loading} key={a[0]} onClick={e=>submit(e,a)} className="edu-secondary text-xs">{a[0]}</button>)}</div></div>}
       </section>
     </div>
   </main>;

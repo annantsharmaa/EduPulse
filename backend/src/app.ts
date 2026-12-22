@@ -12,6 +12,7 @@ import routes from './routes';
 
 const app = express();
 app.set('query parser', 'simple');
+app.set('trust proxy',config.trustProxy);
 app.disable('x-powered-by');
 
 app.use(helmet());
@@ -26,6 +27,7 @@ const limiter = rateLimit({
   message: {success:false,message:'Too many requests'},
 });
 app.use('/api', limiter);
+app.use('/api',(_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
 
 app.use('/api/v1', routes);
 

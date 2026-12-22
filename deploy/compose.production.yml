@@ -1,0 +1,134 @@
+# Run from repository root: docker compose --env-file deploy/.env -f deploy/compose.production.yml ...
+# This single-host deployment intentionally does not seed any demo data.
+name: edupulse
+x-api-environment: &api-environment
+  NODE_ENV: production
+  PORT: 5000
+  FRONTEND_URL: https://${EDUPULSE_SITE:?Run deploy/setup-env.sh first}
+  # API is reachable only through Caddy on the private network.
+  TRUST_PROXY: "1"
+  DATABASE_URL: postgresql://edupulse_app:${DATABASE_APP_PASSWORD:?Generate production secrets}@postgres:5432/edupulse?schema=public
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Generate production secrets}@redis:6379/0
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Generate production secrets}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Generate production secrets}
+  JWT_ACCESS_EXPIRY: 15m
+  JWT_REFRESH_EXPIRY: 7d
+  RATE_LIMIT_MAX_REQUESTS: "500"
+x-service-security: &service-security
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    <<: *service-security
+    environment:
+      POSTGRES_USER: edupulse_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate production secrets}
+      POSTGRES_DB: edupulse
+      DATABASE_APP_PASSWORD: ${DATABASE_APP_PASSWORD:?Generate production secrets}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U edupulse_owner -d edupulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    <<: *service-security
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Generate production secrets}
+    # Avoid placing the password in Redis process arguments.
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$REDIS_PASSWORD" in
+          *[!a-zA-Z0-9_-]*|"") echo 'Redis password must be URL-safe' >&2; exit 1;;
+        esac
+        printf 'requirepass %s\nappendonly yes\nappendfsync everysec\nmaxmemory-policy noeviction\n' "$$REDIS_PASSWORD" > /tmp/edupulse-redis.conf
+        exec docker-entrypoint.sh redis-server /tmp/edupulse-redis.conf
+    volumes:
+      - redis-data:/data
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+      target: migrate
+    <<: *service-security
+    restart: "no"
+    environment:
+      <<: *api-environment
+      DATABASE_URL: postgresql://edupulse_owner:${POSTGRES_PASSWORD:?Generate production secrets}@postgres:5432/edupulse?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [private]
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+      target: runtime
+    <<: *service-security
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    environment: *api-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [private]
+    stop_grace_period: 30s
+
+  proxy:
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+    <<: *service-security
+    restart: unless-stopped
+    environment:
+      EDUPULSE_SITE: ${EDUPULSE_SITE:?Run deploy/setup-env.sh first}
+    ports:
+      - "${EDUPULSE_BIND_IP:-0.0.0.0}:80:80"
+      - "${EDUPULSE_BIND_IP:-0.0.0.0}:443:443"
+      - "${EDUPULSE_BIND_IP:-0.0.0.0}:443:443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [edge, private]
+
+networks:
+  edge: {}
+  private:
+    internal: true
+
+volumes:
+  postgres-data: {}
+  redis-data: {}
+  caddy-data: {}
+  caddy-config: {}

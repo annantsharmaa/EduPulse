@@ -1,64 +1,70 @@
 # EduPulse
 
-**Role-scoped student information system · React · Express · TypeScript · PostgreSQL · Prisma · Redis**
+**A deployable, role-scoped academic workspace** · React / Vite · Express / TypeScript · PostgreSQL / Prisma · Redis · Docker / Caddy
 
 [![Validation](https://github.com/annantsharmaa/EduPulse/actions/workflows/ci.yml/badge.svg)](https://github.com/annantsharmaa/EduPulse/actions/workflows/ci.yml)
+[![Production container smoke](https://github.com/annantsharmaa/EduPulse/actions/workflows/deployment.yml/badge.svg)](https://github.com/annantsharmaa/EduPulse/actions/workflows/deployment.yml)
 
-EduPulse is a full-stack portfolio project for an educational institution. Its live workspace connects five roles to real database records instead of simulated dashboards. The project uses fictional demo accounts and is not deployed to an institution.
+EduPulse connects five institutional roles to live database workflows with explicit enrollment, server-side permissions, a responsive UI, audit records and a repeatable HTTPS deployment. This is an independently built portfolio prototype with fictional local demo records, not a system already deployed at a university.
 
-## Live capabilities
+## Start here
 
-| Role | Working capabilities |
+- [Production deployment guide](docs/DEPLOYMENT.md): deploy with Docker Compose and Caddy, generate secrets, bootstrap an administrator, backup and verify restore.
+- [Release audit and verification matrix](docs/RELEASE-AUDIT.md): specific bugs found, fixes, test coverage and remaining limits.
+
+## Roles and real workflows
+
+| Role | Features |
 |---|---|
-| Student | Personal attendance, assigned subjects and timetable, marks, text assignment submissions and grades, leave requests, fee records, notifications |
-| Faculty | Assigned classes, scoped directory, manual attendance, expiring QR/code, marks, publishing assignments and grading submissions |
-| HOD | Department-scoped roster, attendance and academics, leave review |
-| Admin | Institution-wide directory and academic overview, student account provisioning, fee records and leave review |
-| Parent | Linked student's attendance, marks, assignment grades, timetable, leave status and fees; no access to unrelated students |
+| Student | Scoped subjects/timetable, QR or code attendance, personal attendance/mark history, assignment submissions and grades, leave requests/cancellation, fees, notifications, course discussions |
+| Faculty | Assigned subject search and roster, repeat-safe attendance and time-limited QR, named assessments, assignments, feedback/grading, course discussions and descriptive attendance insights |
+| HOD | Department-scoped academic history/directory, leave review with notification, department discussions and attendance insights |
+| Admin | Account provisioning (student, faculty, HOD, linked parent), account activation/reset and auditing, course/semester/subject/timetable setup, explicit enrollment, fee ledger, institution reports |
+| Parent | Linked student's academic history, timetable, assignment grades, attendance, fee records and leave status, without access to unrelated students |
 
-Attendance QR codes expire after 120 seconds. The QR contains an opaque code which can be scanned using an external QR reader or entered manually. The backend verifies the student is in the assigned subject's department and semester. A repeat check-in never creates a duplicate row or overwrites faculty-marked attendance.
-
-Previous UI proof-of-concept components for AI insights, discussions, module switching, payment actions and other simulated tools remain in source for design reference but are not connected to the live workspace. They are **not** represented as working backend features.
+QR attendance uses 120-second codes, verifies enrollment/issuer and never overwrites manually entered attendance. Camera scanning is optional where supported; a manual code works in any supported browser. Course discussions contain plain text and can be archived by in-scope staff. Fee administration records independently verified transactions; it does not take payments. Insights use transparent attendance thresholds, not claims of AI prediction.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Browser[React workspace] --> API[Express /api/v1]
-    API --> Auth[JWT + session authorization]
-    Auth --> Redis[(Redis session hashes and attendance TTL)]
-    API --> Scope[Role and ownership queries]
-    Scope --> Prisma[Prisma ORM]
-    Prisma --> Postgres[(PostgreSQL)]
+  Client[React / Vite browser] --> Caddy[HTTPS reverse proxy]
+  Caddy --> API[Express REST API]
+  API --> Auth[Role and enrollment checks]
+  Auth --> Redis[(Redis session hashes, rate limits and QR expiry)]
+  API --> Prisma[Prisma ORM]
+  Prisma --> PG[(Private PostgreSQL)]
+  Migration[Migration owner job] --> PG
+  PG --> Backup[Backup and restore verification]
 ```
 
-### Security and data integrity
+### Security
 
-- Access JWT stays in memory; a rotating refresh JWT is stored in an HttpOnly, SameSite=Strict cookie, Secure in production. Session records are stored as token hashes in Redis.
-- Refresh is atomic and single-use. Logout deletes the active session, revoking existing access tokens. Each authenticated request checks the current enabled user and role.
-- Admin-only student provisioning, strict Zod validation, bounded queries, login rate limits and sanitized errors.
-- Students and parents are scoped by ownership/link, faculty and HOD by department, with faculty mutation restricted to assigned subjects. The system uses department/semester membership, not a full course enrollment model.
-- Dedicated HOD role, parent linkage, canonical UTC calendar-day attendance, unique assignment submission and indexed common queries.
-- Fees are read-only; no payment gateway, biometric collection, live LLM or external mail integration is provided.
-- Legacy attendance rows created with non-midnight timestamps should be reconciled separately before migrating real data. Submission uniqueness migration intentionally fails on pre-existing duplicates instead of deleting or silently combining records.
+- In-memory access tokens, rotating HttpOnly / SameSite refresh cookies (Secure in production), current-role checks, cross-tab identity and stale request protection.
+- Forced temporary password change; password reset, disable and sign-out-all revoke existing sessions via database session version.
+- Explicit subject enrollment and role/ownership filters on all records and mutations. Historical own records survive enrollment changes.
+- Input validation, login limits, no-store API responses, scoped audit events, validation for named marks, submissions, leave dates and timetable conflicts.
+- HTTPS same-origin production proxy; database/Redis private; separate migration owner and limited CRUD runtime DB credentials; no seed or demo accounts in production.
+- Versioned migrations and database constraints; no silent deletion of conflicting legacy records.
+- Vite code splitting, searchable paginated selectors/history, CSV export of visible records with spreadsheet formula protection, and retry/error states.
 
-## Run locally
+## Local development
 
-Requirements: Node.js 22, npm, Docker Compose for local PostgreSQL/Redis (or equivalent local services).
+Use Node.js 22.12+, npm, Docker Compose (or equivalent local PostgreSQL/Redis).
 
 ```bash
 git clone https://github.com/annantsharmaa/EduPulse.git
 cd EduPulse/backend
-cp .env.example .env  # on Windows: copy .env.example .env
+cp .env.example .env
 npm ci
 docker compose -f docker-compose.dev.yml up -d
 npx prisma generate
 npx prisma migrate deploy
-npx prisma db seed  # local fictional demo data only
+npx prisma db seed      # fictional local data only
 npm run dev
 ```
 
-In a second terminal:
+In another terminal:
 
 ```bash
 cd EduPulse/frontend
@@ -66,9 +72,9 @@ npm ci
 npm start
 ```
 
-Open http://localhost:3000. The development proxy forwards `/api/v1` to localhost:5000. For local one-click demo buttons, set `REACT_APP_DEMO_MODE=true` before starting the frontend. Demo seeding is blocked when `NODE_ENV=production`.
+Open http://localhost:3000. Vite forwards `/api` to localhost:5000. Enable local quick-login buttons with `VITE_DEMO_MODE=true` before starting Vite; the production container disables them. The backend rejects demo seeding when `NODE_ENV=production`.
 
-| Demo role | Email | Local demo password |
+| Demo role | Email | Password (local fictional data only) |
 |---|---|---|
 | Admin | admin@edupulse.com | Admin@123 |
 | Faculty | faculty@edupulse.com | Faculty@123 |
@@ -76,60 +82,56 @@ Open http://localhost:3000. The development proxy forwards `/api/v1` to localhos
 | HOD | hod@edupulse.com | HOD@123 |
 | Parent | parent@edupulse.com | Parent@123 |
 
-All seed records and credentials are examples for a disposable local database. Do not deploy them to a publicly accessible service. Set strong unique JWT secrets for a non-demo environment.
+The previous simulated widgets in `frontend/src/components/dashboard` and older role-specific UI in `frontend/src/pages/dashboards` are design references only, disconnected from the current app. Do not advertise them as working features.
 
-## API
+## Production deployment
 
-| Method | Endpoint relative to /api/v1 | Access |
-|---|---|---|
-| POST | /auth/login | Public, rate limited |
-| POST | /auth/refresh-token | Refresh cookie, rotating |
-| POST | /auth/logout | Authenticated |
-| GET | /auth/profile | Authenticated |
-| POST | /auth/register | Admin (student provisioning) |
-| GET | /dashboard | Authenticated, scoped |
-| GET | /students?search=&page=&limit= | Authenticated, scoped |
-| GET | /students/:id | Authenticated, scoped |
-| POST | /attendance, /attendance/code | Assigned faculty |
-| POST | /attendance/check-in | Enrolled student |
-| POST | /academics/marks, /academics/assignments | Assigned faculty |
-| POST | /academics/assignments/:id/submit | Scoped student |
-| PATCH | /academics/submissions/:id/grade | Assigned faculty |
-| POST | /leaves | Student |
-| PATCH | /leaves/:id | Admin or scoped HOD |
-| PATCH | /dashboard/notifications/:id/read | Notification owner |
+Read [DEPLOYMENT.md](docs/DEPLOYMENT.md) first. On a Docker host you control, supply a domain, generate private environment secrets, build the production images and provision the first administrator with a strong password. Caddy handles TLS and same-origin routing; database and cache have no public port. Database migrations run before application health checks.
 
-`GET /health` is process liveness. `GET /ready` checks PostgreSQL and Redis connectivity.
+Never use the demo credentials or local Compose file for publicly accessible environments. No actual external hosting account is required to inspect or test this repository.
 
-## Verification
+## API overview
 
-GitHub Actions checks production dependency advisories, validates the frontend production build, runs browser smoke tests and the backend integration suite against actual isolated PostgreSQL 16 and Redis 7 services. Tests cover role-based access, cross-department denial, bad inputs, security boundaries, session replay and logout, scoped academic/leave/attendance writes, provisioning, and notification ownership.
+All endpoints are under `/api/v1`, except `/health` (liveness) and `/ready` (database/cache readiness).
 
-For backend tests, create a **disposable database whose name ends in `_test`**, set `NODE_ENV=test`, and configure `DATABASE_URL`, `REDIS_URL` and distinct test secrets. Run:
+| Area | Endpoints |
+|---|---|
+| Auth | login, refresh-token, profile, password, logout, logout-all; admin-only student register |
+| Scoped data | dashboard, students, catalog/subjects, records/{attendance,marks,assignments,submissions,timetable,notifications,fees,leaves}, insights |
+| Attendance | attendance, attendance/code, attendance/check-in |
+| Academic | academics/marks, academics/assignments, academics/assignments/:id/submit, academics/submissions/:id/grade |
+| Leave | leaves, leaves/:id review, leaves/:id/cancel |
+| Discussions | discussions, discussions/:id/replies, discussions/:id/archive |
+| Administration | admin/users, per-user status/reset-password, admin/catalog/options, departments, courses, semesters, subjects, enrollments, timetable, fees, audit |
+| Notifications | dashboard/notifications/:id/read |
+
+Permissions and inputs are enforced by the backend; the UI never grants authority.
+
+## Validate and test
+
+Set test environment to a **disposable** PostgreSQL database ending in `_test`, Redis, distinct JWT secrets, `NODE_ENV=test` and (browser tests) `FRONTEND_URL=http://127.0.0.1:3000`.
 
 ```bash
 cd backend
 npm ci
+npx prisma validate
 npx prisma generate
 npx prisma migrate deploy
 npx prisma db seed
 npm run build
 npm test
-```
-
-Frontend:
-
-```bash
-cd frontend
+cd ../frontend
 npm ci
 npm run build
+npx playwright install chromium
+npm run test:e2e
 ```
 
-With the disposable backend services configured (including FRONTEND_URL=http://127.0.0.1:3000), run `npx playwright install chromium` and `npm run test:e2e` from the frontend directory. The smoke test exercises all five login routes, attendance-code workflow, refresh and logout.
+GitHub Actions executes real database/cache integration tests and browser smoke across role workflows. Production smoke tests build images, checks TLS/SPA/API, verifies least-privilege DB access and tests backup recovery in an isolated CI environment. Audit data is time-sensitive; use `npm audit` for current results.
 
-## Deployment considerations
+## Limits and next milestones
 
-Serve the production frontend and reverse-proxy `/api/v1` to the backend under the same HTTPS origin. Configure `FRONTEND_URL` to the exact browser origin; if a different origin is needed, confirm same-site cookie behavior and CORS. The Compose file is local development only and binds database ports to loopback. No public deployment, real users, production security assessment, monitoring or payment service has been claimed. Before onboarding real students, add institutional enrollment mapping, automated backups and restore drills, retention and access policies, password-reset workflows, monitoring and independent security review.
+Before onboarding real students, obtain institutional approval, confirm actual course enrollments, configure HTTPS domain, backup retention, data access policies and monitoring, and conduct independent security, accessibility and load testing. Neither biometric attendance nor a payment gateway, external email delivery or model-generated AI predictions are enabled. Don't imply EduPulse has real institutional users, real payments, cloud adoption or zero possible vulnerabilities.
 
 ## Author
 

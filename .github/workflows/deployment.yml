@@ -1,0 +1,67 @@
+name: Production container smoke
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/workflows/deployment.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/workflows/deployment.yml'
+permissions:
+  contents: read
+jobs:
+  production-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate ephemeral localhost-only configuration
+        run: |
+          sh deploy/setup-env.sh localhost 127.0.0.1
+          docker compose --env-file deploy/.env -f deploy/compose.production.yml config --quiet
+      - name: Build production images, initialize database, and start stack
+        run: docker compose --env-file deploy/.env -f deploy/compose.production.yml up -d --build
+      - name: Verify production configuration and HTTPS API
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose() { docker compose --env-file deploy/.env -f deploy/compose.production.yml "$@"; }
+          ca="$RUNNER_TEMP/edupulse-caddy-root.crt"
+          for attempt in {1..30}; do
+            if compose exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > "$ca" 2>/dev/null && curl --cacert "$ca" --max-time 5 -fsS https://localhost/ready >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --cacert "$ca" --max-time 10 -fsS https://localhost/ready
+          # Verify no demo seed and the production app's least-privilege DB login.
+          test "$(compose exec -T postgres psql -U edupulse_owner -d edupulse -Atqc 'SELECT count(*) FROM users')" = 0
+          compose exec -T postgres psql -U edupulse_owner -d edupulse -Atqc "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT has_schema_privilege(rolname,'public','CREATE') AND has_table_privilege(rolname,'public.users','SELECT') AND NOT has_table_privilege(rolname,'public._prisma_migrations','SELECT') FROM pg_roles WHERE rolname='edupulse_app'" | grep -qx t
+          export SMOKE_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          printf '::add-mask::%s\n' "$SMOKE_ADMIN_PASSWORD"
+          printf '%s\n' "$SMOKE_ADMIN_PASSWORD" | compose exec -T api node scripts/bootstrap-admin.cjs admin@edupulse.invalid CI Administrator
+          # A second bootstrap invocation must fail without changing the existing account.
+          if printf '%s\n' "$SMOKE_ADMIN_PASSWORD" | compose exec -T api node scripts/bootstrap-admin.cjs duplicate@edupulse.invalid CI Duplicate; then
+            echo 'Duplicate administrator bootstrap unexpectedly succeeded' >&2; exit 1
+          fi
+          python3 deploy/smoke.py "$ca"
+      - name: Create and restore-check a temporary dump
+        run: |
+          sh deploy/backup.sh "$RUNNER_TEMP/edupulse.dump"
+          sh deploy/verify-backup.sh "$RUNNER_TEMP/edupulse.dump"
+      - name: Show stack status on failure (no environment dump)
+        if: failure()
+        run: docker compose --env-file deploy/.env -f deploy/compose.production.yml ps --all
+      - name: Remove disposable CI stack and volumes
+        if: always()
+        run: |
+          docker compose --env-file deploy/.env -f deploy/compose.production.yml down --volumes --remove-orphans || true
+          rm -f deploy/.env "$RUNNER_TEMP/edupulse.dump" "$RUNNER_TEMP/edupulse-caddy-root.crt"

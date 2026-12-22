@@ -21,8 +21,7 @@ export async function subjectScope(actor:Actor):Promise<Prisma.SubjectWhereInput
   if(actor.role==='ADMIN') return {};
   if(actor.role==='FACULTY') return {facultyId:(await staffProfile(actor)).id};
   if(actor.role==='HOD') return {departmentId:(await staffProfile(actor)).departmentId};
-  const rows=await prisma.student.findMany({where:await studentScope(actor),select:{departmentId:true,semester:true}});
-  return {OR:rows.map(row=>({departmentId:row.departmentId,semester:{semesterNo:row.semester}}))};
+  return {enrollments:{some:{isActive:true,student:await studentScope(actor)}}};
 }
 export async function requireAssignedSubject(actor:Actor,id:string) {
   if(actor.role!=='FACULTY') throw new AppError('Only assigned faculty may mark attendance',403);
@@ -30,4 +29,12 @@ export async function requireAssignedSubject(actor:Actor,id:string) {
   const subject=await prisma.subject.findFirst({where:{id,facultyId:faculty.id,departmentId:faculty.departmentId},select:{id:true,departmentId:true,facultyId:true,semester:{select:{semesterNo:true}}}});
   if(!subject) throw new AppError('Subject not found',404);
   return subject;
+}
+
+export async function subjectRoster(actor:Actor,subjectId:string){
+  if(actor.role==='FACULTY')await requireAssignedSubject(actor,subjectId);
+  else if(actor.role!=='ADMIN'&&actor.role!=='HOD')throw new AppError('Forbidden',403);
+  const subject=await prisma.subject.findFirst({where:{AND:[await subjectScope(actor),{id:subjectId}]},select:{id:true}});
+  if(!subject)throw new AppError('Subject not found',404);
+  return {AND:[await studentScope(actor),{enrollments:{some:{subjectId,isActive:true}}}]} as Prisma.StudentWhereInput;
 }

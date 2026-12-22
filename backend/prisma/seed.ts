@@ -196,6 +196,7 @@ async function main() {
   let semester=await prisma.semester.findFirst({where:{courseId:course.id,semesterNo:5}});
   if(!semester) semester=await prisma.semester.create({data:{courseId:course.id,semesterNo:5,startDate:new Date('2026-01-01'),endDate:new Date('2027-01-31')}});
   const subject=await prisma.subject.upsert({where:{code:'DEMO-CSE301'},update:{facultyId:faculty.id},create:{code:'DEMO-CSE301',name:'Data Structures',credits:4,departmentId:cse.id,semesterId:semester.id,facultyId:faculty.id}});
+  await prisma.enrollment.upsert({where:{studentId_subjectId:{studentId:student.id,subjectId:subject.id}},update:{isActive:true},create:{studentId:student.id,subjectId:subject.id}});
   const day=new Date('2026-12-01');
   await prisma.attendance.upsert({where:{studentId_subjectId_date:{studentId:student.id,subjectId:subject.id,date:day}},update:{},create:{studentId:student.id,subjectId:subject.id,date:day,status:'PRESENT'}});
   if(!await prisma.mark.findFirst({where:{studentId:student.id,subjectId:subject.id,examType:'MIDTERM'}})) await prisma.mark.create({data:{studentId:student.id,subjectId:subject.id,examType:'MIDTERM',marks:32,totalMarks:40,percentage:80}});

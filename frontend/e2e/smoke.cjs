@@ -12,7 +12,7 @@ const origin='http://127.0.0.1:3000';
 if(process.env.NODE_ENV!=='test'||!new URL(process.env.DATABASE_URL).pathname.endsWith('_test'))throw new Error('Use a disposable *_test database');
 async function run(){
   await connectDB();await connectRedis();
-  const staticApp=express(),build=path.join(__dirname,'../build');
+  const staticApp=express(),build=path.join(__dirname,'../dist');
   staticApp.use(express.static(build));
   staticApp.get('*',(_,res)=>res.sendFile(path.join(build,'index.html')));
   const server=http.createServer((req,res)=>req.url.startsWith('/api/')?app(req,res):staticApp(req,res));
@@ -58,7 +58,7 @@ async function run(){
     await logout();
     await login('parent@edupulse.com','Parent@123','Parent');
     await page.getByRole('button',{name:'Fees',exact:true}).click();
-    await page.getByText('Ananya Sharma',{exact:true}).waitFor();
+    await page.getByText('Ananya Sharma',{exact:true}).first().waitFor();
     assert.equal(await page.getByText('Rohan Sharma',{exact:true}).count(),0);
     await logout();
     await login('hod@edupulse.com','HOD@123','Head of department');
@@ -69,6 +69,16 @@ async function run(){
     await page.getByRole('button',{name:'Directory',exact:true}).click();
     await page.getByText('Provision a student',{exact:true}).waitFor();
     await logout();
+    await login('student@edupulse.com','Student@123','Student');
+    // Cookie changes without BroadcastChannel notification (e.g. a second client).
+    const different=await context.request.post(origin+'/api/v1/auth/login',{data:{email:'parent@edupulse.com',password:'Parent@123'}});
+    assert.equal(different.status(),200);
+    let first=true;
+    await page.route('**/api/v1/dashboard',async route=>{if(first){first=false;await route.fulfill({status:401,contentType:'application/json',body:'{"message":"Expired access"}'});}else await route.continue();});
+    await page.getByRole('button',{name:'Refresh',exact:true}).click();
+    await page.getByRole('button',{name:'Sign in',exact:true}).waitFor();
+    assert.equal(await page.getByText('Parent workspace',{exact:true}).count(),0);
+    await page.unroute('**/api/v1/dashboard');
     assert.deepEqual(pageErrors,[]);
     console.log('Browser smoke passed: all five roles, faculty QR, student check-in and refresh, parent scope and logout.');
   }finally{

@@ -13,7 +13,7 @@ const browserOrigin=(req:Request)=>{
 };
 export class AuthController {
   async register(req:Request,res:Response,next:NextFunction) {
-    try{res.status(201).json({success:true,data:await authService.register(req.body)});}catch(e){next(e);}
+    try{res.status(201).json({success:true,data:await authService.register(req.body,(req as any).user.id)});}catch(e){next(e);}
   }
   async login(req:Request,res:Response,next:NextFunction) {
     try{
@@ -35,6 +35,15 @@ export class AuthController {
     try{
       browserOrigin(req);await clearSession((req as any).user.sid);
       res.clearCookie('edu_refresh',cookieOptions).json({success:true,message:'Logged out'});
+    }catch(e){next(e);}
+  }
+  async logoutAll(req:Request,res:Response,next:NextFunction) {
+    try{browserOrigin(req);await authService.logoutAll((req as any).user.id);res.clearCookie('edu_refresh',cookieOptions).json({success:true,message:'All sessions revoked'});}catch(e){next(e);}
+  }
+  async changePassword(req:Request,res:Response,next:NextFunction) {
+    try{
+      browserOrigin(req);await authService.changePassword((req as any).user.id,req.body.currentPassword,req.body.newPassword);
+      res.clearCookie('edu_refresh',cookieOptions).json({success:true,message:'Password changed. Sign in again.'});
     }catch(e){next(e);}
   }
   async getProfile(req:Request,res:Response) {
